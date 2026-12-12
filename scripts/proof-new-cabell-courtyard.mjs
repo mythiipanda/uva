@@ -1,7 +1,7 @@
 import { chromium } from "@playwright/test";
 import * as THREE from "three";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -63,7 +63,9 @@ import { semanticSolarHour, solarPosition } from "../src/game/world/solar.ts";
 
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const OWNER_PATH = path.join(LOCK_DIR, "owner");
-const OWNER = `ncmesh2-west-mesh-entry-rails`;
+const OWNER = `r1walkmat2-curved-bluestone`;
+const CURVED_BLUESTONE_ATLAS_PATH = "/assets/textures/paving/curved-bluestone/curved-bluestone-packed-atlas.webp";
+const CURVED_BLUESTONE_ATLAS_BYTES = statSync(path.join(process.cwd(), `public${CURVED_BLUESTONE_ATLAS_PATH}`)).size;
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 
 const [outDir, label = "after", portText = "4451"] = process.argv.slice(2);
@@ -157,6 +159,85 @@ const views = [
     x: -15.7042, z: 37.2497, targetX: -11.8, targetZ: 28.0,
   },
 ];
+
+// Fixed canvas-relative curved-bluestone measurement windows. They are not
+// semantic segmentation proof; they are stable matched before/after patches
+// dominated by the exact curved terrace in the acceptance views. Full-size
+// human review remains the controlling visual gate.
+const CURVED_IMAGE_METRIC_REGIONS = {
+  // Broad regions remain diagnostics only: fixed canvas rectangles also contain
+  // vegetation, rails, connectors, walls, and shadows. The nested clean patches
+  // are the authoritative machine samples. They were chosen on deterministic
+  // full-size before/after captures to sit inside exact-owner slab interiors or
+  // across exact-owner seam cores, never inside donor-atlas edges.
+  "courtyard-walkway-overview": {
+    x: 390, y: 500, width: 560, height: 250,
+    cleanPatches: {
+      shaded: [
+        { name: "overview-shaded-west-interior", x: 250, y: 560, width: 170, height: 160 },
+      ],
+      sunlit: [
+        { name: "overview-sunlit-strip-core-a", x: 335, y: 510, width: 20, height: 12 },
+        { name: "overview-sunlit-strip-core-b", x: 338, y: 511, width: 14, height: 10 },
+      ],
+      meso: [
+        { name: "overview-shaded-west-interior", x: 250, y: 560, width: 170, height: 160 },
+      ],
+      seam: [],
+    },
+  },
+  "curved-walkway-eye-level": {
+    x: 390, y: 490, width: 560, height: 280,
+    cleanPatches: {
+      shaded: [
+        { name: "eye-shaded-foreground-interior", x: 300, y: 650, width: 200, height: 110 },
+        { name: "eye-shaded-mid-interior", x: 350, y: 560, width: 150, height: 80 },
+      ],
+      sunlit: [],
+      meso: [
+        { name: "eye-shaded-foreground-interior", x: 300, y: 650, width: 200, height: 110 },
+        { name: "eye-shaded-mid-interior", x: 350, y: 560, width: 150, height: 80 },
+      ],
+      seam: [],
+    },
+  },
+  "paving-joint-close": {
+    x: 350, y: 430, width: 600, height: 330,
+    cleanPatches: {
+      shaded: [
+        { name: "close-shaded-foreground-interior", x: 350, y: 650, width: 250, height: 120 },
+        { name: "close-shaded-mid-interior", x: 400, y: 500, width: 200, height: 110 },
+      ],
+      sunlit: [
+        { name: "close-sunlit-strip-core-a", x: 290, y: 522, width: 20, height: 12 },
+        { name: "close-sunlit-strip-core-b", x: 294, y: 524, width: 14, height: 10 },
+      ],
+      meso: [
+        { name: "close-shaded-foreground-interior", x: 350, y: 650, width: 250, height: 120 },
+        { name: "close-shaded-mid-interior", x: 400, y: 500, width: 200, height: 110 },
+      ],
+      seam: [
+        { name: "close-seam-core-foreground-a", x: 430, y: 600, width: 70, height: 100 },
+        { name: "close-seam-core-foreground-b", x: 470, y: 590, width: 70, height: 90 },
+        { name: "close-seam-core-foreground-c", x: 360, y: 690, width: 70, height: 90 },
+        { name: "close-seam-core-mid", x: 530, y: 540, width: 60, height: 80 },
+      ],
+    },
+  },
+  "bench-walkway-approach": {
+    x: 410, y: 500, width: 540, height: 270,
+    cleanPatches: {
+      shaded: [
+        { name: "bench-shaded-foreground-interior", x: 350, y: 620, width: 160, height: 140 },
+      ],
+      sunlit: [],
+      meso: [
+        { name: "bench-shaded-foreground-interior", x: 350, y: 620, width: 160, height: 140 },
+      ],
+      seam: [],
+    },
+  },
+};
 
 let lockHeld = false;
 let browser;
@@ -262,13 +343,24 @@ views.push({
 const timingViewsOnly = process.env.UVA_NCBENCHLIGHT1_TIMING_VIEWS_ONLY === "1";
 const glassViewsOnly = process.env.UVA_NCGLAZE1_GLASS_VIEWS_ONLY === "1";
 const meshViewsOnly = process.env.UVA_NCMESH2_MESH_VIEWS_ONLY === "1";
-const proofViews = meshViewsOnly
-  ? views.filter((view) => view.id === "west-mesh-grazing" || view.id === "west-mesh-close-frontal" || view.id === "glazed-entry-rail-close" || view.id === "non-nc-rotunda-control")
-  : glassViewsOnly
-    ? views.filter((view) => view.id.startsWith("glass-stair-") || view.id === "inner-court-built-composition" || view.id === "non-nc-rotunda-control")
-    : timingViewsOnly
-      ? views.filter((view) => view.id.startsWith("bench-") || view.id === "non-nc-rotunda-control")
-      : views;
+const curvedViewsOnly = process.env.UVA_R1WALKMAT2_CURVED_VIEWS_ONLY === "1";
+const proofViews = curvedViewsOnly
+  ? views.filter((view) => [
+    "courtyard-walkway-overview",
+    "curved-walkway-eye-level",
+    "paving-joint-close",
+    "bench-walkway-approach",
+    "east-connector-view",
+    "north-connector-probe",
+    "non-nc-rotunda-control",
+  ].includes(view.id))
+  : meshViewsOnly
+    ? views.filter((view) => view.id === "west-mesh-grazing" || view.id === "west-mesh-close-frontal" || view.id === "glazed-entry-rail-close" || view.id === "non-nc-rotunda-control")
+    : glassViewsOnly
+      ? views.filter((view) => view.id.startsWith("glass-stair-") || view.id === "inner-court-built-composition" || view.id === "non-nc-rotunda-control")
+      : timingViewsOnly
+        ? views.filter((view) => view.id.startsWith("bench-") || view.id === "non-nc-rotunda-control")
+        : views;
 const collision = createCollisionSystem(world);
 const measuredStairs = collectMeasuredStairRuns(world, terrain);
 await mkdir(outDir, { recursive: true });
@@ -280,6 +372,7 @@ const consoleErrors = [];
 const pageErrors = [];
 const results = [];
 let webgl = null;
+let curvedBluestoneAtlasProof = null;
 try {
   browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -287,8 +380,45 @@ try {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.addInitScript(({ landmarkIds, timeOfDay }) => {
+  await page.addInitScript(({ landmarkIds, timeOfDay, curvedAtlasPath, curvedAtlasBytes }) => {
     window.__UVA_NCBENCH_PROOF_TIME_OF_DAY__ = timeOfDay;
+    // R1WALKMAT2 proof-only network/decode accounting. The runtime loader still
+    // performs the sole production fetch/decode; these wrappers only count the
+    // exact atlas URL and same-size ImageBitmap decode so atomic activation can
+    // be proven without changing renderer behavior.
+    const curvedProofCounters = {
+      fetchStarts: 0,
+      decodeStarts: 0,
+      decodeCompletions: 0,
+      decodeFailures: 0,
+      fetchStartedAtMs: null,
+      decodeCompletedAtMs: null,
+    };
+    window.__UVA_CURVED_BLUESTONE_ATLAS_PROOF__ = curvedProofCounters;
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = ((input, init) => {
+      const requestUrl = typeof input === "string" ? input : input?.url;
+      if (typeof requestUrl === "string" && requestUrl.includes(curvedAtlasPath)) {
+        curvedProofCounters.fetchStarts += 1;
+        curvedProofCounters.fetchStartedAtMs ??= performance.now();
+      }
+      return originalFetch(input, init);
+    });
+    const originalCreateImageBitmap = window.createImageBitmap.bind(window);
+    window.createImageBitmap = ((image, ...rest) => {
+      const isCurvedAtlasBlob = image instanceof Blob && image.size === curvedAtlasBytes;
+      if (isCurvedAtlasBlob) curvedProofCounters.decodeStarts += 1;
+      const result = originalCreateImageBitmap(image, ...rest);
+      if (isCurvedAtlasBlob) {
+        Promise.resolve(result).then(() => {
+          curvedProofCounters.decodeCompletions += 1;
+          curvedProofCounters.decodeCompletedAtMs ??= performance.now();
+        }, () => {
+          curvedProofCounters.decodeFailures += 1;
+        });
+      }
+      return result;
+    });
     // Headless pointer lock synthesizes large spurious movement vectors. Keep
     // proof camera drags in the production drag-to-look path (not pointer-lock
     // movement) so deterministic pitch control is exact; this does not alter
@@ -310,7 +440,7 @@ try {
       progress: { discoveredLandmarks: landmarkIds, betaBridgePaintIndex: 0 },
       gameplay: { bucketCompleted: [], paintsApplied: 0, emotesUsed: [], eventsAttended: [], traditionsHonored: [] },
     }));
-  }, { landmarkIds: world.landmarks.map((landmark) => landmark.id), timeOfDay: proofTimeOfDay });
+  }, { landmarkIds: world.landmarks.map((landmark) => landmark.id), timeOfDay: proofTimeOfDay, curvedAtlasPath: CURVED_BLUESTONE_ATLAS_PATH, curvedAtlasBytes: CURVED_BLUESTONE_ATLAS_BYTES });
 
   await page.goto(`${url}/?uvaProofHideLocalAvatar=1&uvaProofHideNpcs=1`, { waitUntil: "domcontentloaded" });
   const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
@@ -336,6 +466,180 @@ try {
   await page.evaluate(() => {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 900, userTiming: false });
   });
+  curvedBluestoneAtlasProof = await page.evaluate(() => {
+    const counters = window.__UVA_CURVED_BLUESTONE_ATLAS_PROOF__ ?? {};
+    const decodeDurationMs = counters.fetchStartedAtMs != null && counters.decodeCompletedAtMs != null
+      ? counters.decodeCompletedAtMs - counters.fetchStartedAtMs
+      : null;
+    return {
+      ...counters,
+      decodeDurationMs,
+      activeBeforeFirstReveal: counters.fetchStarts === 1
+        && counters.decodeStarts === 1
+        && counters.decodeCompletions === 1
+        && counters.decodeFailures === 0
+        && decodeDurationMs !== null
+        && decodeDurationMs < 2500,
+    };
+  });
+
+  async function analyzeCurvedPavingScreenshot(screenshotBuffer, region) {
+    if (!region) return null;
+    return page.evaluate(async ({ base64, region: patch }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("2d proof analysis context unavailable");
+      context.drawImage(image, 0, 0);
+      const percentile = (values, q) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * q)))] ?? 0;
+      };
+      const analyzeArea = (area) => {
+        const x0 = Math.max(0, Math.min(canvas.width - 2, Math.round(area.x)));
+        const y0 = Math.max(0, Math.min(canvas.height - 2, Math.round(area.y)));
+        const width = Math.max(2, Math.min(canvas.width - x0, Math.round(area.width)));
+        const height = Math.max(2, Math.min(canvas.height - y0, Math.round(area.height)));
+        const pixels = context.getImageData(x0, y0, width, height).data;
+        const luminance = new Array(width * height);
+        const horizontalPairs = [];
+        let lumaSum = 0;
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const index = (y * width + x) * 4;
+            const luma = pixels[index] * 0.2126 + pixels[index + 1] * 0.7152 + pixels[index + 2] * 0.0722;
+            luminance[y * width + x] = luma;
+            lumaSum += luma;
+            if (x + 1 < width) {
+              const nextIndex = (y * width + x + 1) * 4;
+              const nextLuma = pixels[nextIndex] * 0.2126 + pixels[nextIndex + 1] * 0.7152 + pixels[nextIndex + 2] * 0.0722;
+              horizontalPairs.push({ left: y * width + x, right: y * width + x + 1, delta: Math.abs(nextLuma - luma) });
+            }
+          }
+        }
+        const horizontalDelta = horizontalPairs.map((pair) => pair.delta);
+        const meanLuminance = lumaSum / luminance.length;
+        const lum45 = percentile(luminance, 0.45);
+        const lum92 = percentile(luminance, 0.92);
+        const clean = new Array(width * height).fill(false);
+        let cleanCount = 0;
+        let cleanLumaSum = 0;
+        let cleanRSum = 0;
+        let cleanGSum = 0;
+        let cleanBSum = 0;
+        const cleanLumaValues = [];
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const offset = y * width + x;
+            const index = offset * 4;
+            const r = pixels[index];
+            const g = pixels[index + 1];
+            const b = pixels[index + 2];
+            const luma = luminance[offset];
+            const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+            if (luma >= lum45 && luma <= lum92 && chroma <= 52) {
+              clean[offset] = true;
+              cleanCount += 1;
+              cleanLumaSum += luma;
+              cleanRSum += r;
+              cleanGSum += g;
+              cleanBSum += b;
+              cleanLumaValues.push(luma);
+            }
+          }
+        }
+        const cleanMeanLuminance = cleanCount ? cleanLumaSum / cleanCount : meanLuminance;
+        // Coherent mesostructure is not well represented by adjacent-pixel
+        // deltas alone: natural mineral cleft/pore structure is smooth over
+        // several screen pixels, so its neighbor delta can remain below one
+        // sRGB byte even when plainly visible. Measure a bounded 9x9-box
+        // high-pass residual inside clean slab-interior pixels as well. This
+        // suppresses broad sun/shadow gradients while preserving coherent
+        // photographic veins/pores; seams stay excluded by the clean mask.
+        const integralWidth = width + 1;
+        const integral = new Float64Array((width + 1) * (height + 1));
+        for (let y = 0; y < height; y += 1) {
+          let rowSum = 0;
+          for (let x = 0; x < width; x += 1) {
+            rowSum += luminance[y * width + x];
+            integral[(y + 1) * integralWidth + x + 1] = integral[y * integralWidth + x + 1] + rowSum;
+          }
+        }
+        const localResiduals = [];
+        const localResidualRadius = 4;
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const offset = y * width + x;
+            if (!clean[offset]) continue;
+            const xA = Math.max(0, x - localResidualRadius);
+            const xB = Math.min(width, x + localResidualRadius + 1);
+            const yA = Math.max(0, y - localResidualRadius);
+            const yB = Math.min(height, y + localResidualRadius + 1);
+            const sum = integral[yB * integralWidth + xB]
+              - integral[yA * integralWidth + xB]
+              - integral[yB * integralWidth + xA]
+              + integral[yA * integralWidth + xA];
+            const localMean = sum / Math.max(1, (xB - xA) * (yB - yA));
+            localResiduals.push(Math.abs(luminance[offset] - localMean));
+          }
+        }
+        const interiorHorizontalDelta = horizontalPairs.filter((pair) => clean[pair.left] && clean[pair.right]).map((pair) => pair.delta);
+        const lowCut = percentile(cleanLumaValues, 0.2);
+        const highCut = percentile(cleanLumaValues, 0.8);
+        let lowR = 0; let lowB = 0; let lowCount = 0;
+        let highR = 0; let highB = 0; let highCount = 0;
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const offset = y * width + x;
+            if (!clean[offset]) continue;
+            const index = offset * 4;
+            const r = pixels[index];
+            const b = pixels[index + 2];
+            const luma = luminance[offset];
+            if (luma <= lowCut) { lowR += r; lowB += b; lowCount += 1; }
+            if (luma >= highCut) { highR += r; highB += b; highCount += 1; }
+          }
+        }
+        return {
+          region: { x: x0, y: y0, width, height },
+          meanLuminance: Number(meanLuminance.toFixed(4)),
+          cleanMeanLuminance: Number(cleanMeanLuminance.toFixed(4)),
+          cleanPixelShare: Number((cleanCount / luminance.length).toFixed(5)),
+          cleanRbRatio: cleanBSum > 0 ? Number((cleanRSum / cleanBSum).toFixed(5)) : null,
+          cleanMeanRgb: cleanCount ? [
+            Number((cleanRSum / cleanCount).toFixed(4)),
+            Number((cleanGSum / cleanCount).toFixed(4)),
+            Number((cleanBSum / cleanCount).toFixed(4)),
+          ] : null,
+          lowerLuminanceBandRbRatio: lowB > 0 ? Number((lowR / lowB).toFixed(5)) : null,
+          upperLuminanceBandRbRatio: highB > 0 ? Number((highR / highB).toFixed(5)) : null,
+          medianHorizontalLuminanceDelta: Number(percentile(horizontalDelta, 0.5).toFixed(4)),
+          p90HorizontalLuminanceDelta: Number(percentile(horizontalDelta, 0.9).toFixed(4)),
+          medianMesoResidualRatio: Number((percentile(horizontalDelta, 0.5) / Math.max(cleanMeanLuminance, 1)).toFixed(6)),
+          speckleShareOver22: Number((horizontalDelta.filter((value) => value > 22).length / Math.max(1, horizontalDelta.length)).toFixed(6)),
+          darkestDecileToCleanLuminanceRatio: Number((percentile(luminance, 0.1) / Math.max(cleanMeanLuminance, 1)).toFixed(5)),
+          firstPercentileLuminance: Number(percentile(luminance, 0.01).toFixed(4)),
+          interiorMeanHorizontalLuminanceDelta: interiorHorizontalDelta.length ? Number((interiorHorizontalDelta.reduce((sum, value) => sum + value, 0) / interiorHorizontalDelta.length).toFixed(4)) : 0,
+          interiorMedianHorizontalLuminanceDelta: Number(percentile(interiorHorizontalDelta, 0.5).toFixed(4)),
+          interiorP90HorizontalLuminanceDelta: Number(percentile(interiorHorizontalDelta, 0.9).toFixed(4)),
+          interiorSpeckleShareOver22: Number((interiorHorizontalDelta.filter((value) => value > 22).length / Math.max(1, interiorHorizontalDelta.length)).toFixed(6)),
+          interiorMeanAbsLocalResidual: localResiduals.length ? Number((localResiduals.reduce((sum, value) => sum + value, 0) / localResiduals.length).toFixed(4)) : 0,
+          interiorMedianAbsLocalResidual: Number(percentile(localResiduals, 0.5).toFixed(4)),
+          interiorP90AbsLocalResidual: Number(percentile(localResiduals, 0.9).toFixed(4)),
+        };
+      };
+      const broad = analyzeArea(patch);
+      const cleanPatchMetrics = Object.fromEntries(["shaded", "sunlit", "meso", "seam"].map((group) => [
+        group,
+        (patch.cleanPatches?.[group] ?? []).map((spec) => ({ name: spec.name, ...analyzeArea(spec) })),
+      ]));
+      return { ...broad, cleanPatchMetrics };
+    }, { base64: screenshotBuffer.toString("base64"), region });
+  }
 
   let currentPitch = 0;
   async function setPitch(targetPitch) {
@@ -383,7 +687,9 @@ try {
       renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
       perfSamples: window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [],
     }));
-    await page.locator("canvas[data-uva-proof-primary-canvas=\"1\"]").screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+    const screenshotBuffer = await page.locator("canvas[data-uva-proof-primary-canvas=\"1\"]").screenshot({ timeout: 60000 });
+    await writeFile(path.join(outDir, filename), screenshotBuffer);
+    const curvedImageMetrics = await analyzeCurvedPavingScreenshot(screenshotBuffer, CURVED_IMAGE_METRIC_REGIONS[view.id]);
     const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
     const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
     const player = state.player;
@@ -424,6 +730,7 @@ try {
       renderer: state.renderer,
       frameTiming: timingSummary(frameDurations),
       webglRenderTiming: timingSummary(webglRenderDurations),
+      curvedImageMetrics,
     });
   }
 } finally {
@@ -1703,8 +2010,22 @@ const quietFrameEvidence = {
   p95Ms: results.every((result) => result.frameTiming.p95Ms !== null && result.frameTiming.p95Ms <= 14),
   perView: Object.fromEntries(results.map((result) => [result.id, { meanMs: result.frameTiming.meanMs, p95Ms: result.frameTiming.p95Ms }])),
 };
+const r1walkmat2FrameMatrixEvidence = (() => {
+  const matrixPath = process.env.UVA_R1WALKMAT2_FRAME_MATRIX_JSON;
+  if (!matrixPath || !existsSync(matrixPath)) return { provided: false, path: matrixPath ?? null, pass: null, repeatedRegressionFailures: null };
+  const matrix = JSON.parse(readFileSync(matrixPath, "utf8"));
+  return {
+    provided: true,
+    path: matrixPath,
+    pass: matrix.pass === true,
+    repetitions: matrix.repetitions ?? null,
+    repeatedRegressionFailures: matrix.repeatedRegressionFailures ?? null,
+    controlNoiseDisclosure: matrix.controlNoiseDisclosure ?? null,
+  };
+})();
+
 const rendererCostComparison = (() => {
-  const baselinePath = process.env.UVA_NCMESH2_BASELINE_JSON ?? process.env.UVA_NCENDWALL1_BASELINE_JSON ?? process.env.UVA_NCGLAZE1_BASELINE_JSON ?? process.env.UVA_NCBENCHLIGHT1_BASELINE_JSON;
+  const baselinePath = process.env.UVA_R1WALKMAT2_BASELINE_JSON ?? process.env.UVA_NCMESH2_BASELINE_JSON ?? process.env.UVA_NCENDWALL1_BASELINE_JSON ?? process.env.UVA_NCGLAZE1_BASELINE_JSON ?? process.env.UVA_NCBENCHLIGHT1_BASELINE_JSON;
   if (!baselinePath || !existsSync(baselinePath)) return { provided: false, endWallMergedMeshResourceDeltasWithinContract: null, endWallTriangleDeltaWithinContract: null, noSevereFrameRegressionDetected: null, severeFrameRegressionDetected: null, frameEvidenceStatus: "missing-baseline", views: [] };
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
   const baselineViews = new Map((baseline.views ?? []).map((view) => [view.id, view]));
@@ -1735,6 +2056,68 @@ const rendererCostComparison = (() => {
       webglP95: Number((result.webglRenderTiming.p95Ms - (beforeView.webglRenderTiming?.p95Ms ?? NaN)).toFixed(4)),
     };
     const isControlView = result.id === "non-nc-rotunda-control";
+    // R1WALKMAT2 intentionally changes shader source and adds exactly one
+    // preloaded texture object while holding geometry, materials, programs,
+    // meshes, draw calls, triangles, lights, and collision owners constant.
+    // This reconciled contract supersedes the older NCMESH2 resource census
+    // for acceptance in this lane; the legacy end-wall rows are preserved below
+    // as non-authoritative regression evidence rather than weakened silently.
+    const r1walkmat2ResourceDeltasWithinContract = deltas.calls === 0
+      && deltas.geometries === 0
+      && deltas.textures === 1
+      && deltas.programs === 0;
+    const r1walkmat2TriangleDeltaWithinContract = deltas.triangles === 0;
+    const beforeCurvedMetrics = beforeView.curvedImageMetrics ?? null;
+    const afterCurvedMetrics = result.curvedImageMetrics ?? null;
+    const compareCurvedPatchGroup = (group) => {
+      const beforePatches = beforeCurvedMetrics?.cleanPatchMetrics?.[group] ?? [];
+      const afterPatches = afterCurvedMetrics?.cleanPatchMetrics?.[group] ?? [];
+      return beforePatches.map((beforePatch, index) => {
+        const afterPatch = afterPatches.find((candidate) => candidate.name === beforePatch.name) ?? afterPatches[index] ?? null;
+        if (!afterPatch) return null;
+        return {
+          name: beforePatch.name,
+          cleanRbRatioBefore: beforePatch.cleanRbRatio,
+          cleanRbRatioAfter: afterPatch.cleanRbRatio,
+          cleanMeanLuminanceBefore: beforePatch.cleanMeanLuminance,
+          cleanMeanLuminanceAfter: afterPatch.cleanMeanLuminance,
+          cleanMeanLuminanceDriftRatio: Number(((afterPatch.cleanMeanLuminance - beforePatch.cleanMeanLuminance) / Math.max(beforePatch.cleanMeanLuminance, 1)).toFixed(5)),
+          interiorMeanHorizontalLuminanceDeltaBefore: beforePatch.interiorMeanHorizontalLuminanceDelta,
+          interiorMeanHorizontalLuminanceDeltaAfter: afterPatch.interiorMeanHorizontalLuminanceDelta,
+          interiorMeanHorizontalLuminanceDeltaRatio: Number((afterPatch.interiorMeanHorizontalLuminanceDelta / Math.max(beforePatch.interiorMeanHorizontalLuminanceDelta, 0.000001)).toFixed(5)),
+          interiorMeanAbsLocalResidualBefore: beforePatch.interiorMeanAbsLocalResidual,
+          interiorMeanAbsLocalResidualAfter: afterPatch.interiorMeanAbsLocalResidual,
+          interiorMeanAbsLocalResidualRatio: Number((afterPatch.interiorMeanAbsLocalResidual / Math.max(beforePatch.interiorMeanAbsLocalResidual, 0.000001)).toFixed(5)),
+          interiorSpeckleShareOver22Before: beforePatch.interiorSpeckleShareOver22,
+          interiorSpeckleShareOver22After: afterPatch.interiorSpeckleShareOver22,
+          firstPercentileLuminanceBefore: beforePatch.firstPercentileLuminance,
+          firstPercentileLuminanceAfter: afterPatch.firstPercentileLuminance,
+          firstPercentileLuminanceDelta: Number((afterPatch.firstPercentileLuminance - beforePatch.firstPercentileLuminance).toFixed(4)),
+        };
+      }).filter(Boolean);
+    };
+    const curvedImageComparison = beforeCurvedMetrics && afterCurvedMetrics ? {
+      cleanMeanLuminanceDriftRatio: Number(((afterCurvedMetrics.cleanMeanLuminance - beforeCurvedMetrics.cleanMeanLuminance) / Math.max(beforeCurvedMetrics.cleanMeanLuminance, 1)).toFixed(5)),
+      medianMesoResidualEnergyRatio: Number((afterCurvedMetrics.medianMesoResidualRatio / Math.max(beforeCurvedMetrics.medianMesoResidualRatio, 0.000001)).toFixed(5)),
+      speckleShareRatio: Number((afterCurvedMetrics.speckleShareOver22 / Math.max(beforeCurvedMetrics.speckleShareOver22, 0.000001)).toFixed(5)),
+      lowerBandRbRatioBefore: beforeCurvedMetrics.lowerLuminanceBandRbRatio,
+      lowerBandRbRatioAfter: afterCurvedMetrics.lowerLuminanceBandRbRatio,
+      upperBandRbRatioBefore: beforeCurvedMetrics.upperLuminanceBandRbRatio,
+      upperBandRbRatioAfter: afterCurvedMetrics.upperLuminanceBandRbRatio,
+      darkestDecileRatioBefore: beforeCurvedMetrics.darkestDecileToCleanLuminanceRatio,
+      darkestDecileRatioAfter: afterCurvedMetrics.darkestDecileToCleanLuminanceRatio,
+      darkestDecileRatioDelta: Number((afterCurvedMetrics.darkestDecileToCleanLuminanceRatio - beforeCurvedMetrics.darkestDecileToCleanLuminanceRatio).toFixed(5)),
+      cleanPatchComparisons: Object.fromEntries(["shaded", "sunlit", "meso", "seam"].map((group) => [group, compareCurvedPatchGroup(group)])),
+    } : null;
+    const beforeWebglP95Ms = beforeView.webglRenderTiming?.p95Ms ?? null;
+    const r1walkmat2WebglP95RegressionMs = frameDeltaMs.webglP95;
+    const r1walkmat2WebglP95RegressionPercent = beforeWebglP95Ms
+      ? Number((((result.webglRenderTiming.p95Ms - beforeWebglP95Ms) / beforeWebglP95Ms) * 100).toFixed(3))
+      : null;
+    const r1walkmat2SingleRunFrameWithinCeiling = r1walkmat2WebglP95RegressionMs !== null
+      && r1walkmat2WebglP95RegressionMs <= 0.25
+      && r1walkmat2WebglP95RegressionPercent !== null
+      && r1walkmat2WebglP95RegressionPercent <= 5;
     // NCMESH2 deliberately adds one merged transparent mesh object, forced to
     // one single-pass transparent draw submission when frustum-visible. Draw
     // calls are per-frame visibility evidence; geometries/programs are global
@@ -1816,6 +2199,12 @@ const rendererCostComparison = (() => {
       frameCostEvidence,
       endWallMergedMeshResourceDeltasWithinContract,
       endWallTriangleDeltaWithinContract,
+      r1walkmat2ResourceDeltasWithinContract,
+      r1walkmat2TriangleDeltaWithinContract,
+      r1walkmat2WebglP95RegressionMs,
+      r1walkmat2WebglP95RegressionPercent,
+      r1walkmat2SingleRunFrameWithinCeiling,
+      curvedImageComparison,
       frameCostWithinCeilings,
     };
   });
@@ -1828,6 +2217,11 @@ const rendererCostComparison = (() => {
     controlFrameShiftMs,
     endWallMergedMeshResourceDeltasWithinContract: rows.length > 0 && rows.every((row) => row.endWallMergedMeshResourceDeltasWithinContract),
     endWallTriangleDeltaWithinContract: rows.length > 0 && rows.every((row) => row.endWallTriangleDeltaWithinContract),
+    r1walkmat2ResourceDeltasWithinContract: rows.length > 0 && rows.every((row) => row.r1walkmat2ResourceDeltasWithinContract),
+    r1walkmat2TriangleDeltaWithinContract: rows.length > 0 && rows.every((row) => row.r1walkmat2TriangleDeltaWithinContract),
+    r1walkmat2SingleRunFrameWithinCeiling: rows.length > 0 && rows.every((row) => row.r1walkmat2SingleRunFrameWithinCeiling),
+    r1walkmat2SingleRunFrameFailures: rows.filter((row) => !row.r1walkmat2SingleRunFrameWithinCeiling).map((row) => ({ id: row.id, regressionMs: row.r1walkmat2WebglP95RegressionMs, regressionPercent: row.r1walkmat2WebglP95RegressionPercent })),
+    r1walkmat2ImageMetricComparisons: Object.fromEntries(rows.filter((row) => row.curvedImageComparison).map((row) => [row.id, row.curvedImageComparison])),
     noSevereFrameRegressionDetected: rows.length > 0 && rows.every((row) => row.frameCostEvidence !== "fail"),
     severeFrameRegressionDetected: rows.some((row) => row.frameCostEvidence === "fail"),
     frameEvidenceStatus: rows.length === 0
@@ -1845,12 +2239,63 @@ const rendererCostComparison = (() => {
     views: rows,
   };
 })();
+const r1walkmat2ImageRows = rendererCostComparison.views.filter((row) => row.curvedImageComparison);
+const r1walkmat2RelevantImageRows = r1walkmat2ImageRows.filter((row) => ["curved-walkway-eye-level", "paving-joint-close"].includes(row.id));
+const r1walkmat2PatchRows = (rows, group) => rows.flatMap((row) => (row.curvedImageComparison.cleanPatchComparisons?.[group] ?? []).map((patch) => ({ viewId: row.id, ...patch })));
+const r1walkmat2RelevantShadedPatches = r1walkmat2PatchRows(r1walkmat2RelevantImageRows, "shaded");
+const r1walkmat2RelevantMesoPatches = r1walkmat2PatchRows(r1walkmat2RelevantImageRows, "meso");
+const r1walkmat2SunlitPatches = r1walkmat2PatchRows(r1walkmat2ImageRows.filter((row) => ["courtyard-walkway-overview", "paving-joint-close"].includes(row.id)), "sunlit");
+const r1walkmat2CloseSeamPatches = r1walkmat2PatchRows(r1walkmat2ImageRows.filter((row) => row.id === "paving-joint-close"), "seam");
+const r1walkmat2MeanSeamFirstPercentileDelta = r1walkmat2CloseSeamPatches.length
+  ? r1walkmat2CloseSeamPatches.reduce((sum, patch) => sum + patch.firstPercentileLuminanceDelta, 0) / r1walkmat2CloseSeamPatches.length
+  : 0;
+const r1walkmat2CurvedBluestone = {
+  atlasPath: CURVED_BLUESTONE_ATLAS_PATH,
+  atlasBytes: CURVED_BLUESTONE_ATLAS_BYTES,
+  atlasProof: curvedBluestoneAtlasProof,
+  curvedBluestoneFetchCount: curvedBluestoneAtlasProof?.fetchStarts ?? 0,
+  curvedBluestoneDecodeCount: curvedBluestoneAtlasProof?.decodeCompletions ?? 0,
+  curvedBluestoneAtlasStatusPass: curvedBluestoneAtlasProof?.activeBeforeFirstReveal === true,
+  atomicPreloadOrderingEvidence: "runtime.ts starts the shared preload before parallel world assembly and awaits it before scene.add(render.group); browser counters prove exactly one successful fetch/decode in the passing proof, while activeBeforeFirstReveal is the pre-first-proof-view browser observation of that atomic ordering",
+  resourceContractPass: rendererCostComparison.r1walkmat2ResourceDeltasWithinContract === true && rendererCostComparison.r1walkmat2TriangleDeltaWithinContract === true,
+  // The authoritative cost gate is the repeated interleaved before/after
+  // frame matrix required by R1WALKMAT2. The single raw cross-run comparison
+  // remains disclosed above as a diagnostic only because shared-VM timing noise
+  // can shift even the zero-lane control by more than the 0.25 ms ceiling.
+  singleRunFrameGatePass: rendererCostComparison.r1walkmat2SingleRunFrameWithinCeiling === true,
+  repeatedFrameMatrixPass: r1walkmat2FrameMatrixEvidence.provided && r1walkmat2FrameMatrixEvidence.pass === true,
+  frameMatrixEvidence: r1walkmat2FrameMatrixEvidence,
+  imageMetricCoveragePass: ["courtyard-walkway-overview", "curved-walkway-eye-level", "paving-joint-close", "bench-walkway-approach"].every((id) => r1walkmat2ImageRows.some((row) => row.id === id))
+    && r1walkmat2RelevantShadedPatches.length >= 4
+    && r1walkmat2RelevantMesoPatches.length >= 4
+    && r1walkmat2SunlitPatches.length >= 4
+    && r1walkmat2CloseSeamPatches.length >= 4,
+  mesoResidualVisiblePass: r1walkmat2RelevantMesoPatches.length > 0 && r1walkmat2RelevantMesoPatches.every((patch) => patch.interiorMeanHorizontalLuminanceDeltaRatio >= 1.08 && patch.interiorMeanAbsLocalResidualRatio >= 1.15),
+  noiseSpeckleBoundedPass: r1walkmat2RelevantMesoPatches.length > 0 && r1walkmat2RelevantMesoPatches.every((patch) => patch.interiorSpeckleShareOver22After <= 0.015),
+  meanLuminanceDriftPass: r1walkmat2RelevantShadedPatches.length > 0 && r1walkmat2RelevantShadedPatches.every((patch) => Math.abs(patch.cleanMeanLuminanceDriftRatio) <= 0.04),
+  shadedRbGuardrailPass: r1walkmat2RelevantShadedPatches.length > 0 && r1walkmat2RelevantShadedPatches.every((patch) => patch.cleanRbRatioAfter >= 0.88 && patch.cleanRbRatioAfter <= 0.98),
+  sunlitRbGuardrailPass: r1walkmat2SunlitPatches.length > 0 && r1walkmat2SunlitPatches.every((patch) => patch.cleanRbRatioAfter >= 1.0 && patch.cleanRbRatioAfter <= 1.08),
+  jointSeparationShallowerPass: r1walkmat2CloseSeamPatches.length > 0
+    && r1walkmat2CloseSeamPatches.every((patch) => patch.firstPercentileLuminanceDelta >= 0)
+    && r1walkmat2MeanSeamFirstPercentileDelta >= 1.0,
+  imageMetricCaveat: "nested fixed slab-interior and seam-core patches are matched quantitative evidence but still not perfect semantic segmentation; broad-region rows are diagnostic only, while full-size human review and the separate paired repetition matrix remain controlling acceptance evidence",
+  frameRepetitionCaveat: "this single proof run contributes one quiet-window repetition; the lane requires an external paired matrix of at least three independent before/after repetitions",
+};
+r1walkmat2CurvedBluestone.imageMachinePass = r1walkmat2CurvedBluestone.imageMetricCoveragePass
+  && r1walkmat2CurvedBluestone.mesoResidualVisiblePass
+  && r1walkmat2CurvedBluestone.noiseSpeckleBoundedPass
+  && r1walkmat2CurvedBluestone.meanLuminanceDriftPass
+  && r1walkmat2CurvedBluestone.shadedRbGuardrailPass
+  && r1walkmat2CurvedBluestone.sunlitRbGuardrailPass
+  && r1walkmat2CurvedBluestone.jointSeparationShallowerPass;
+
 const summary = {
   schemaVersion: 1,
-  lane: "ncmesh2-west-mesh-entry-rails",
+  lane: "r1walkmat2-curved-bluestone",
   label,
   proofTimeOfDay,
   timingViewsOnly,
+  curvedViewsOnly,
   generatedAt: new Date().toISOString(),
   url,
   preview: previewInfo,
@@ -1864,7 +2309,8 @@ const summary = {
   courtConstructionProof,
   quietFrameEvidence,
   rendererCostComparison,
-  ok: rendererCostComparison.provided === true && consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && (rendererCostComparison.endWallMergedMeshResourceDeltasWithinContract !== false) && (rendererCostComparison.endWallTriangleDeltaWithinContract !== false) && (rendererCostComparison.noSevereFrameRegressionDetected !== false) && results.every((result) => !result.collisionViolation && result.settleStable),
+  r1walkmat2CurvedBluestone,
+  ok: rendererCostComparison.provided === true && consoleErrors.length === 0 && pageErrors.length === 0 && gpuAcceptable && machineSupport.walkwaySupported && machineSupport.stairTreadsSupported && Object.values(courtConstructionProof.gates).every(Boolean) && Object.values(benchProof.gates).every(Boolean) && quietFrameEvidence.meanMs && quietFrameEvidence.p95Ms && r1walkmat2CurvedBluestone.curvedBluestoneAtlasStatusPass && r1walkmat2CurvedBluestone.resourceContractPass && r1walkmat2CurvedBluestone.repeatedFrameMatrixPass && r1walkmat2CurvedBluestone.imageMachinePass && results.every((result) => !result.collisionViolation && result.settleStable),
   totals: {
     views: results.length,
     collisionViolations: results.filter((result) => result.collisionViolation).length,

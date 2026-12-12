@@ -16,6 +16,7 @@ import {
 import { FACADE_SHADER_OPENING_GRIDS } from "../world/architecture/profiles";
 import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-court-edge";
 import { centralPaverPackedAtlasTexture, centralPaverTextureActiveUniform } from "./central-paver-texture";
+import { curvedBluestonePackedAtlasTexture, curvedBluestoneTextureActiveUniform } from "./curved-bluestone-texture";
 import { facadeBrickPackedAtlasTexture, facadeBrickTextureActiveUniform } from "./facade-brick-texture";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
@@ -1038,7 +1039,23 @@ uvaIndirect *= 1.0 + uvaFullyShaded * uvaShadeResponse * (0.25 + uvaDarkMaterial
 vec3 uvaAlbedoLift = mix(uvaAlbedo, sqrt(uvaAlbedo), ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeAlbedoSqrtMix)});
 uvaIndirect += uvaAlbedoLift * uvaIndirectTint * uvaFullyShaded * uvaDarkMaterialNeed * uvaShadeResponse * ${glslFloat(MATERIAL_RESPONSE_CALIBRATION.shadeFloor)} * uvaShadeDaylight;
 uvaIndirect *= 1.0 - uvaSkyOcclusion;
-uvaIndirect *= 1.0 + uvaCentralPaverIndirectResidual;
+uvaIndirect *= 1.0 + uvaCentralPaverIndirectResidual + uvaCurvedBluestoneIndirectResidual;
+
+// R1WALKMAT2 exact-owner shaded-daylight correction. Curved bluestone is pale
+// and warm-neutral, but the generic sky-fill chain made fully shaded interiors
+// read saturated blue-gray. This bounded transport correction acts only on the
+// exact curved-owner indirect term, only in daylight shade, and only on
+// ground-facing stone: it slightly desaturates then warm-rebalances indirect
+// response. Direct sun, night lighting, bench-light irradiance, connectors,
+// bench/gravel/planting ownership, and global lighting uniforms are untouched.
+float uvaCurvedShadeCorrection = uvaCurvedBluestoneLane * uvaFullyShaded * uvaGroundFacingResponse * uvaShadeDaylight;
+if (uvaCurvedShadeCorrection > 0.0001) {
+  vec3 uvaCurvedIndirectBefore = uvaIndirect;
+  float uvaCurvedIndirectLum = dot(uvaCurvedIndirectBefore, vec3(0.2126, 0.7152, 0.0722));
+  vec3 uvaCurvedDesaturatedIndirect = mix(uvaCurvedIndirectBefore, vec3(uvaCurvedIndirectLum), 0.16);
+  vec3 uvaCurvedWarmIndirect = uvaCurvedDesaturatedIndirect * vec3(1.055, 1.008, 0.955);
+  uvaIndirect = mix(uvaCurvedIndirectBefore, uvaCurvedWarmIndirect, clamp(uvaCurvedShadeCorrection * 0.72, 0.0, 0.72));
+}
 
 // Covered-walk open-edge sky/interreflection correction. It is intentionally
 // evaluated after the existing rearward sky-occlusion gradient, so that
@@ -1205,6 +1222,7 @@ vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
 vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
 float uvaCentralPaverNormalWeight = 0.0;
 float uvaCentralPaverIndirectResidual = 0.0;
+float uvaCurvedBluestoneIndirectResidual = 0.0;
 float uvaBackingGlassMask = 0.0;
 float uvaBackingGlassReflectSeed = 0.5;
 float uvaOpeningIndex = 0.0;
@@ -1906,6 +1924,7 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaCurvedUnitIndex = floor(uvaCurvedUnitCoordinate);
     float uvaCurvedLocalV = (uvaCurvedCourseCoordinate - uvaCurvedCourseIndex) * uvaCurvedCourseWidth;
     float uvaCurvedLocalU = (uvaCurvedUnitCoordinate - uvaCurvedUnitIndex) * uvaCurvedUnitLength;
+    vec2 uvaCurvedUnitLocal = vec2(uvaCurvedLocalU / uvaCurvedUnitLength, uvaCurvedLocalV / uvaCurvedCourseWidth);
     vec2 uvaCurvedCell = vec2(uvaCurvedUnitIndex, uvaCurvedCourseIndex);
     float uvaCurvedToneSeed = uvaHash12(uvaCurvedCell * 1.618034 + vec2(9.7, 14.1));
     float uvaCurvedWarmthSeed = uvaHash12(uvaCurvedCell.yx * 2.317 + vec2(19.3, 5.6));
@@ -1916,35 +1935,110 @@ if (uvaSurfaceDetail > 0.001) {
     float uvaCurvedPitchV = max(fwidth(uvaCurvedPath.y), 0.0001);
     float uvaCurvedUnitFade = (1.0 - smoothstep(0.08, 0.22, uvaCurvedPathPitch))
       * (1.0 - smoothstep(70.0, 165.0, uvaDetailDistance));
+
+    // R1WALKMAT2 exact-owner single-fetch photographic mineral interior
+    // residual. The donor cells are joint-free interiors from CC0 large-format
+    // mineral tile. This inset only prevents bilinear cross-variant bleed; the
+    // runtime lattice, physical slab dimensions, and joints remain unchanged
+    // owners. RGB is not display color: the offline packer has already baked
+    // the final bounded luminance/chroma modulation residual around 0.5, so
+    // the active fragment path performs one atlas fetch and a short linear
+    // decode instead of sRGB transfer math, a second normal/AO fetch, or a
+    // donor tangent-frame lighting bend.
+    float uvaCurvedAtlasPitchFade = 1.0 - smoothstep(0.018, 0.06, uvaCurvedPathPitch);
+    float uvaCurvedAtlasMask = uvaCurvedBluestoneLane
+      * uvaCurvedBluestoneAtlasActive
+      * smoothstep(0.72, 0.94, uvaDetailNormal.y)
+      * smoothstep(0.82, 0.96, uvaSurfaceDetail)
+      * uvaCurvedAtlasPitchFade;
+    float uvaCurvedMicroAtlasMask = uvaCurvedAtlasMask
+      * (1.0 - smoothstep(5.0, 14.0, uvaDetailDistance));
+
+    // Cost architecture: once the packed residual owns close interior detail,
+    // do not merely darken the redundant synthetic aggregate/cleft cascade —
+    // skip its hash-heavy work entirely. The procedural cascade remains the
+    // permanent fallback and transition residual when the atlas is inactive,
+    // timed out, quality-gated off, or faded by pixel pitch/distance.
+    float uvaCurvedProceduralResidualWeight = 1.0 - smoothstep(0.08, 0.32, uvaCurvedAtlasMask);
     float uvaCurvedFineFade = (1.0 - smoothstep(0.007, 0.022, uvaCurvedPathPitch))
       * (1.0 - smoothstep(7.0, 24.0, uvaDetailDistance));
     float uvaCurvedCleftFade = (1.0 - smoothstep(0.025, 0.085, uvaCurvedPathPitch))
       * (1.0 - smoothstep(10.0, 34.0, uvaDetailDistance));
-    float uvaCurvedGrain = uvaAggregateSpeckle(uvaCurvedPath, 34.0, vec2(17.1, 6.9), 0.42, 0.72) * uvaCurvedFineFade;
-    float uvaCurvedCleft = (uvaValueNoise(vec2(
-      uvaCurvedLocalU * 1.9 + uvaCurvedToneSeed * 3.7,
-      uvaCurvedLocalV * 4.1 + uvaCurvedWarmthSeed * 2.9 + uvaCurvedCourseIndex * 0.173
-    )) - 0.5) * uvaCurvedCleftFade;
+    float uvaCurvedGrain = 0.0;
+    float uvaCurvedCleft = 0.0;
+    // Evaluate each hash-heavy fallback only inside the narrow spatial/LOD
+    // domain where its result can be nonzero. In particular, distant terrace
+    // pixels no longer pay aggregate hash work merely because the atlas is
+    // faded out, and close active pixels do not pay it merely for a fallback
+    // that the packed residual has replaced.
+    if (uvaCurvedProceduralResidualWeight * uvaCurvedFineFade > 0.001) {
+      uvaCurvedGrain = uvaAggregateSpeckle(uvaCurvedPath, 34.0, vec2(17.1, 6.9), 0.42, 0.72) * uvaCurvedFineFade * uvaCurvedProceduralResidualWeight;
+    }
+    if (uvaCurvedProceduralResidualWeight * uvaCurvedCleftFade > 0.001) {
+      uvaCurvedCleft = (uvaValueNoise(vec2(
+        uvaCurvedLocalU * 1.9 + uvaCurvedToneSeed * 3.7,
+        uvaCurvedLocalV * 4.1 + uvaCurvedWarmthSeed * 2.9 + uvaCurvedCourseIndex * 0.173
+      )) - 0.5) * uvaCurvedCleftFade * uvaCurvedProceduralResidualWeight;
+    }
+    float uvaCurvedMineralMicro = uvaCurvedGrain * 0.022 + uvaCurvedCleft * 0.018;
     float uvaCurvedTone = 0.965 + uvaCurvedToneSeed * 0.07;
     float uvaCurvedWarmth = (uvaCurvedWarmthSeed - 0.5) * 0.046;
-    float uvaCurvedMineralMicro = uvaCurvedGrain * 0.022 + uvaCurvedCleft * 0.018;
+
     vec3 uvaCurvedUnitColor = ${CURVED_BLUESTONE_BASE_ALBEDO} * vec3(
       uvaCurvedTone * (1.0 + uvaCurvedWarmth),
       uvaCurvedTone * (0.994 + uvaCurvedWarmthSeed * 0.01),
       uvaCurvedTone * (0.992 - uvaCurvedWarmth * 0.52)
     );
+    // The procedural cleft/grain terms are already zero where photographic
+    // residual ownership is active; they remain the permanent fallback and
+    // narrow transition detail without doubling donor pores into speckle.
     uvaCurvedUnitColor *= 1.0 + uvaCurvedMineralMicro;
+
+    if (uvaCurvedAtlasMask > 0.0005) {
+      float uvaCurvedVariant = mod(uvaCurvedUnitIndex * 5.0 + uvaCurvedCourseIndex * 7.0, 16.0);
+      vec2 uvaCurvedVariantCell = vec2(mod(uvaCurvedVariant, 4.0), floor(uvaCurvedVariant / 4.0));
+      vec2 uvaCurvedDonorLocal = vec2(0.018, 0.028) + uvaCurvedUnitLocal * vec2(0.964, 0.944);
+      vec2 uvaCurvedAtlasUv = (uvaCurvedVariantCell * vec2(128.0, 64.0) + uvaCurvedDonorLocal * vec2(128.0, 64.0)) / vec2(512.0, 256.0);
+      vec4 uvaCurvedPackedSample = texture2D(uvaCurvedBluestonePackedAtlas, uvaCurvedAtlasUv);
+      // MODULATION_ENCODE_SCALE=3.2 from the reproducible packer. The baked
+      // residual is zero-centered linear byte data, so this reciprocal decode
+      // preserves R1WALKMAT1's restrained residual amplitude without pow/dot/
+      // color-management work in every covered fragment.
+      vec3 uvaCurvedModulation = clamp(vec3(1.0) + (uvaCurvedPackedSample.rgb - vec3(0.5)) * 0.3125, vec3(0.92), vec3(1.08));
+      uvaCurvedUnitColor = mix(uvaCurvedUnitColor, uvaCurvedUnitColor * uvaCurvedModulation, uvaCurvedAtlasMask);
+      // SCALAR_ENCODE_SCALE=2.4. Positive scalar means raised/rough mineral
+      // microrelief; negative means occluded pore/cleft. It feeds only the
+      // existing scalar procedural bump/indirect path, where the shallow seam
+      // relief is already represented; Lambert has no roughness/PBR channel.
+      float uvaCurvedScalarRelief = (uvaCurvedPackedSample.a - 0.5) * 0.41666667;
+      uvaCurvedBluestoneMicroRelief += uvaCurvedScalarRelief * 0.026 * uvaCurvedMicroAtlasMask;
+      uvaCurvedBluestoneIndirectResidual = clamp(uvaCurvedScalarRelief * 0.024, -0.03, 0.03) * uvaCurvedMicroAtlasMask;
+    }
+
+    // Physical shallow seams: the nominal 10 mm core remains exactly unchanged,
+    // but its response is warm-neutral, narrow, and recessive rather than a blue
+    // printed pinstripe. A restrained 10 mm arris zone carries shallow contact
+    // occlusion/wear without a bright halo, decal, coplanar geometry, or broad
+    // longitudinal graphic band.
     float uvaCurvedEdgeU = min(uvaCurvedLocalU, uvaCurvedUnitLength - uvaCurvedLocalU);
     float uvaCurvedEdgeV = min(uvaCurvedLocalV, uvaCurvedCourseWidth - uvaCurvedLocalV);
     float uvaCurvedTransverseJoint = uvaPixelBoxCoverage(uvaCurvedEdgeU, uvaCurvedJointHalfWidth, uvaCurvedPitchU);
     float uvaCurvedCourseJoint = uvaPixelBoxCoverage(uvaCurvedEdgeV, uvaCurvedJointHalfWidth, uvaCurvedPitchV);
     float uvaCurvedJointCoverage = max(uvaCurvedTransverseJoint, uvaCurvedCourseJoint) * uvaCurvedUnitFade;
-    vec3 uvaCurvedMortarColor = ${CURVED_BLUESTONE_BASE_ALBEDO} * vec3(0.58, 0.60, 0.62) * (1.0 + uvaCurvedGrain * 0.018);
-    vec3 uvaCurvedPaverColor = mix(uvaCurvedUnitColor, uvaCurvedMortarColor, uvaCurvedJointCoverage);
+    float uvaCurvedArrisWidth = 0.010;
+    float uvaCurvedTransverseArris = max(0.0, uvaPixelBoxCoverage(uvaCurvedEdgeU, uvaCurvedJointHalfWidth + uvaCurvedArrisWidth, uvaCurvedPitchU) - uvaCurvedTransverseJoint);
+    float uvaCurvedCourseArris = max(0.0, uvaPixelBoxCoverage(uvaCurvedEdgeV, uvaCurvedJointHalfWidth + uvaCurvedArrisWidth, uvaCurvedPitchV) - uvaCurvedCourseJoint);
+    float uvaCurvedArrisCoverage = clamp(max(uvaCurvedTransverseArris, uvaCurvedCourseArris), 0.0, 1.0) * uvaCurvedUnitFade;
+    vec3 uvaCurvedWornInteriorColor = uvaCurvedUnitColor * (1.0 - uvaCurvedArrisCoverage * 0.018);
+    uvaCurvedWornInteriorColor.r *= 1.0 + uvaCurvedArrisCoverage * 0.006;
+    uvaCurvedWornInteriorColor.b *= 1.0 - uvaCurvedArrisCoverage * 0.004;
+    vec3 uvaCurvedSeamColor = ${CURVED_BLUESTONE_BASE_ALBEDO} * vec3(0.70, 0.685, 0.66) * (1.0 + uvaCurvedGrain * 0.012);
+    vec3 uvaCurvedPaverColor = mix(uvaCurvedWornInteriorColor, uvaCurvedSeamColor, uvaCurvedJointCoverage);
     uvaDetailColor = mix(uvaDetailColor, uvaCurvedPaverColor, uvaCurvedUnitFade);
-    uvaCurvedBluestoneMicroRelief += (uvaCurvedToneSeed - 0.5) * 0.018 * uvaCurvedUnitFade
-      + uvaCurvedMineralMicro * 0.26
-      - uvaCurvedJointCoverage * 0.045;
+    uvaCurvedBluestoneMicroRelief += (uvaCurvedToneSeed - 0.5) * 0.014 * uvaCurvedUnitFade
+      + uvaCurvedMineralMicro * 0.2
+      - uvaCurvedJointCoverage * 0.028
+      - uvaCurvedArrisCoverage * 0.012;
   }
 
   if (uvaCentralPaverLane > 0.5) {
@@ -2378,6 +2472,7 @@ vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
 vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
 float uvaCentralPaverNormalWeight = 0.0;
 float uvaCentralPaverIndirectResidual = 0.0;
+float uvaCurvedBluestoneIndirectResidual = 0.0;
 if (uvaSurfaceDetail > 0.001) {
   vec3 uvaDetailNormal = normalize(vUvaWorldNormal);
   vec2 uvaDetailUv = abs(uvaDetailNormal.y) > 0.55
@@ -2415,6 +2510,7 @@ vec3 uvaCentralPaverWorldTangent = vec3(1.0, 0.0, 0.0);
 vec3 uvaCentralPaverWorldBitangent = vec3(0.0, 0.0, 1.0);
 float uvaCentralPaverNormalWeight = 0.0;
 float uvaCentralPaverIndirectResidual = 0.0;
+float uvaCurvedBluestoneIndirectResidual = 0.0;
 `;
 
 export interface AerialPerspectiveFogSample {
@@ -2536,6 +2632,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     shader.uniforms.uvaFacadeBrickAtlasActive = facadeBrickTextureActiveUniform();
     shader.uniforms.uvaCentralPaverPackedAtlas = { value: centralPaverPackedAtlasTexture() };
     shader.uniforms.uvaCentralPaverAtlasActive = centralPaverTextureActiveUniform();
+    shader.uniforms.uvaCurvedBluestonePackedAtlas = { value: curvedBluestonePackedAtlasTexture() };
+    shader.uniforms.uvaCurvedBluestoneAtlasActive = curvedBluestoneTextureActiveUniform();
     shader.vertexShader = shader.vertexShader
       .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
       .replace(
@@ -2588,7 +2686,9 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         uniform sampler2D uvaFacadeBrickPackedAtlas;
         uniform float uvaFacadeBrickAtlasActive;
         uniform sampler2D uvaCentralPaverPackedAtlas;
-        uniform float uvaCentralPaverAtlasActive;`,
+        uniform float uvaCentralPaverAtlasActive;
+        uniform sampler2D uvaCurvedBluestonePackedAtlas;
+        uniform float uvaCurvedBluestoneAtlasActive;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(
@@ -2623,7 +2723,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
             + normal * max(uvaCentralPaverTangentNormal.z, 0.5)
           );
           normal = normalize(mix(normal, uvaCentralPaverNormalView, clamp(uvaCentralPaverNormalWeight * 0.35, 0.0, 0.35)));
-        }`,
+        }
+`,
       )
       .replace(
         "#include <color_fragment>",
@@ -2639,7 +2740,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
   // Keep the established material-response cache lineage explicit while adding
   // the v21 central-paver photographic residual response; the composed key
   // remains unique per shader generation and surface-detail mode.
-  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v21-central-paver-photo-r4atm1-aerial-${surfaceDetailMode}`;
+  material.customProgramCacheKey = () => `uva-stylized-lambert-v15-material-response-v23-curved-bluestone-single-fetch-r4atm1-aerial-${surfaceDetailMode}`;
   material.userData.uvaStylizedLightingVersion = 20;
 }
 

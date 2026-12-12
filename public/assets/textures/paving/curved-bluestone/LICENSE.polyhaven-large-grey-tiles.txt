@@ -1,0 +1,9 @@
+Poly Haven large_grey_tiles texture donor
+Source: https://polyhaven.com/a/large_grey_tiles
+License: CC0 / public domain dedication, https://polyhaven.com/license
+
+The curved-bluestone packed atlas is a derived interior-residual data texture
+produced by scripts/build-curved-bluestone-texture.py. Exact input file names,
+byte counts, MD5 hashes, crop rectangles, rejected candidates, and grading or
+packing decisions are pinned in manifest.json in this directory. Provenance is
+retained voluntarily; CC0 does not require attribution.
