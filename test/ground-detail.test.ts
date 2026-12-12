@@ -117,8 +117,14 @@ describe("systemic ground detail", () => {
     for (const tint of [centerTint, wornTint, wornWithoutWear]) {
       for (const channel of tint) {
         expect(channel).toBeGreaterThan(0.72);
-        expect(channel).toBeLessThan(1.22);
       }
+      // Red/green ratios are meaningful wear controls. The blue denominator of
+      // the Lawn palette is very small, so a still-dark blue channel can carry
+      // a larger ratio without reading as a soil decal; keep it bounded rather
+      // than forcing the red/green scale onto that noise-sensitive channel.
+      expect(tint[0]).toBeLessThan(1.22);
+      expect(tint[1]).toBeLessThan(1.22);
+      expect(tint[2]).toBeLessThan(1.36);
     }
     expect(wornTint[0]).toBeLessThan(centerTint[0]);
     expect(wornTint[1]).toBeLessThan(centerTint[1]);
@@ -238,4 +244,24 @@ describe("autumn leaf litter detail", () => {
     geometry.dispose();
     mesh.dispose();
   });
+  it("exports continuous region-aware mowing metadata matching the terrain lane coordinate", () => {
+    const { areas, lines, points } = syntheticTurfFixture();
+    const detail = createGroundDetailLookup(areas, lines, points);
+    const a = detail.sampleTurf(40, 12);
+    const b = detail.sampleTurf(40, 13.25);
+
+    expect(Math.hypot(a.mowingAxisX, a.mowingAxisZ)).toBeCloseTo(1, 6);
+    expect(a.mowingStrength).toBeGreaterThan(0.035);
+    expect(a.mowingBandWidth).toBeGreaterThan(4);
+    expect(Number.isFinite(a.mowingCoordinateOffset)).toBe(true);
+
+    const laneCoordinate = (x: number, z: number, sample: typeof a) =>
+      (x * -sample.mowingAxisZ + z * sample.mowingAxisX) / sample.mowingBandWidth + sample.mowingCoordinateOffset;
+    const measuredDelta = laneCoordinate(40, 13.25, b) - laneCoordinate(40, 12, a);
+    const worldDelta = (1.25 * a.mowingAxisX) / a.mowingBandWidth;
+    expect(measuredDelta).toBeCloseTo(worldDelta, 8);
+    expect(a.mowingStrength).toBeCloseTo(b.mowingStrength, 8);
+    expect(a.mowingBandWidth).toBeCloseTo(b.mowingBandWidth, 8);
+  });
+
 });

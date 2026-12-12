@@ -190,7 +190,10 @@ describe("walking-scale turf surface finish", () => {
     expect(source).toContain("uvaValueNoise(uvaTurfFillUv * 180.0 + vec2(31.7, 9.2))");
     expect(source).toContain("uvaTurfFillTips * 0.62 - uvaTurfFillGaps * 0.82 + 0.045");
     expect(source).toContain("uvaTurfFillCentered * 0.42");
-    expect(source).toContain("uvaTurfFillCentered * 0.08");
+    expect(source).toContain("uvaTurfFillCentered * (1.0 - uvaTurfWearAmount * 0.35) * 0.08");
+    expect(source).toContain("uvaTurfMowingCentered");
+    expect(source).toContain("vUvaTurfMowingParams");
+    expect(source).toContain("vUvaTurfWear");
     expect(source).not.toContain("uvaTurfFiberPhaseA");
     expect(source).not.toContain("uvaTurfFiberNoise = uvaValueNoise");
     const terrainMaterial = readFileSync("src/game/render/materials.ts", "utf8");
