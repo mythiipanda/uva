@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Season } from "@/types/game";
 import type { Vec2, WorldArea, WorldLine, WorldPoint, WorldSnapshot } from "@/types/world";
-import { AUTUMN_FOLIAGE, GRASS_DRY, PATH_BLEND } from "../materials/palette";
+import { AUTUMN_FOLIAGE, GRASS, GRASS_DRY, PATH_BLEND } from "../materials/palette";
 import { colorRGB } from "../render/merge";
 import {
   closestPointOnSegment,
@@ -74,6 +74,10 @@ export interface TurfDetailComposeOptions {
   mowing?: boolean;
   wear?: boolean;
   edge?: boolean;
+  /** True only for the designed central Lawn panels whose albedo is calibrated
+   * to the NAIP maintained-turf evidence. Ordinary grass, sports fields, and
+   * natural heightfield cover must not inherit that site-specific mean. */
+  maintainedLawn?: boolean;
 }
 
 interface TurfRegion {
@@ -109,6 +113,33 @@ const TRAFFIC_BIN_SIZE = 24;
 const ENTRANCE_BIN_SIZE = 16;
 const DRY_SOIL_RGB = colorRGB(GRASS_DRY);
 const EDGE_SOIL_RGB = colorRGB(PATH_BLEND);
+
+/**
+ * Maintained-Lawn albedo calibration target, not a copied texture color.
+ * The in-repo public-domain NAIP evidence report
+ * `data/reports/naip-ortho-evidence.v1.json` identifies the exact 2023-10-23
+ * USDA tile; `scripts/audit-turf-naip-color.ts` reproduces the aggregate
+ * sampling. Sampling the open central Lawn panel (axis t 112-170 m, |l| <=
+ * 12 m, NDVI > 0.22, luminance > 70) gives a muted mean near #788b6e; the
+ * sunlit upper green/blue quartile is near #81986f with hue about 94 degrees.
+ * Aerial blue haze and late-October senescence mean that imagery is a chroma
+ * ceiling rather than a direct ground albedo. #789462 keeps the same hue and
+ * nearly the same value as the legacy Lawn green while reducing its HSL
+ * saturation from about 0.35 to 0.20, so summer turf remains living green
+ * instead of copying the hazy airborne pixels or turning brown.
+ */
+export const MAINTAINED_TURF_REFERENCE_HEX = 0x789462;
+export const MAINTAINED_TURF_REFERENCE_RGB = colorRGB(MAINTAINED_TURF_REFERENCE_HEX);
+// The designed Lawn is one authored OSM area in the fixed world snapshot. The
+// id is used only as an ownership key; surrounding grass relations retain the
+// legacy rough-grass calibration instead of inheriting the maintained mean.
+export const DESIGNED_CENTRAL_LAWN_AREA_ID = "w339379987";
+const LEGACY_GRASS_RGB = colorRGB(GRASS);
+const MAINTAINED_TURF_CALIBRATION_RATIO: readonly [number, number, number] = [
+  MAINTAINED_TURF_REFERENCE_RGB[0] / LEGACY_GRASS_RGB[0],
+  MAINTAINED_TURF_REFERENCE_RGB[1] / LEGACY_GRASS_RGB[1],
+  MAINTAINED_TURF_REFERENCE_RGB[2] / LEGACY_GRASS_RGB[2],
+];
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -380,9 +411,18 @@ export function composeTurfDetailTint(
   // lying toward the sun return more long-wave light, so the blue channel
   // responds less than red/green. Keeps the striping luminance-led but not grey.
   const mowingBlue = options.mowing === false ? 1 : 1 + sample.mowing * 0.68;
-  let red = baseRGB[0] * sample.fine[0] * mowing;
-  let green = baseRGB[1] * sample.fine[1] * mowing;
-  let blue = baseRGB[2] * sample.fine[2] * mowingBlue;
+  // Calibrate the absolute maintained-turf mean before applying continuous
+  // moisture, fertility, mowing, edge, and wear ratios. Returning a ratio in
+  // the caller's original base units preserves any sports/grass family offset
+  // while making the shared Lawn terrain and instanced carriers converge on
+  // the same NAIP-evidence-calibrated albedo instead of two different greens.
+  const maintainedLawn = options.maintainedLawn === true || sample.regionId === DESIGNED_CENTRAL_LAWN_AREA_ID;
+  const calibrationRed = maintainedLawn ? MAINTAINED_TURF_CALIBRATION_RATIO[0] : 1;
+  const calibrationGreen = maintainedLawn ? MAINTAINED_TURF_CALIBRATION_RATIO[1] : 1;
+  const calibrationBlue = maintainedLawn ? MAINTAINED_TURF_CALIBRATION_RATIO[2] : 1;
+  let red = baseRGB[0] * calibrationRed * sample.fine[0] * mowing;
+  let green = baseRGB[1] * calibrationGreen * sample.fine[1] * mowing;
+  let blue = baseRGB[2] * calibrationBlue * sample.fine[2] * mowingBlue;
 
   if (options.edge !== false && sample.edge > 0) {
     const amount = Math.min(0.26, sample.edge * 0.24);

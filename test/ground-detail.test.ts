@@ -12,6 +12,8 @@ import {
   LEAF_LITTER_SURFACE_LIFT,
   LEAF_LITTER_TRIANGLE_COUNT,
   leafLitterColor,
+  DESIGNED_CENTRAL_LAWN_AREA_ID,
+  MAINTAINED_TURF_REFERENCE_HEX,
 } from "../src/game/world/ground-detail";
 import type { WorldArea, WorldLine, WorldPoint, WorldSnapshot } from "../src/types/world";
 
@@ -106,13 +108,39 @@ describe("systemic ground detail", () => {
     expect(peak - trough).toBeLessThan(0.16);
   });
 
+  it("locks the NAIP-evidence maintained-turf target to a muted same-value green", () => {
+    expect(MAINTAINED_TURF_REFERENCE_HEX).toBe(0x789462);
+    const r = ((MAINTAINED_TURF_REFERENCE_HEX >> 16) & 255) / 255;
+    const g = ((MAINTAINED_TURF_REFERENCE_HEX >> 8) & 255) / 255;
+    const b = (MAINTAINED_TURF_REFERENCE_HEX & 255) / 255;
+    const channelMax = Math.max(r, g, b);
+    const channelMin = Math.min(r, g, b);
+    const delta = channelMax - channelMin;
+    const lightness = (channelMax + channelMin) / 2;
+    const hsl = {
+      h: (60 * (2 + (b - r) / delta)) / 360,
+      s: delta / Math.max(1 - Math.abs(2 * lightness - 1), 0.000001),
+      l: lightness,
+    };
+    // Public-domain NAIP Lawn panel sampling (2023-10-23, central open panel,
+    // NDVI/luminance filtered) brackets a hue near 94 degrees and a much lower
+    // chroma than the legacy #6f9a4a. The target intentionally preserves living
+    // summer green rather than copying hazy/senescent airborne pixels exactly.
+    expect(hsl.h * 360).toBeGreaterThan(90);
+    expect(hsl.h * 360).toBeLessThan(97);
+    expect(hsl.s).toBeGreaterThan(0.17);
+    expect(hsl.s).toBeLessThan(0.24);
+    expect(hsl.l).toBeGreaterThan(0.44);
+    expect(hsl.l).toBeLessThan(0.52);
+  });
+
   it("composes wear as restrained color ratios rather than geometry or material state", () => {
     const { areas, lines, points } = syntheticTurfFixture();
     const detail = createGroundDetailLookup(areas, lines, points);
     const base = colorRGB(GRASS);
-    const centerTint = composeTurfDetailTint(detail.sampleTurf(40, 12), base);
-    const wornTint = composeTurfDetailTint(detail.sampleTurf(40, 0.45), base);
-    const wornWithoutWear = composeTurfDetailTint(detail.sampleTurf(40, 0.45), base, { wear: false, edge: false });
+    const centerTint = composeTurfDetailTint(detail.sampleTurf(40, 12), base, { maintainedLawn: true });
+    const wornTint = composeTurfDetailTint(detail.sampleTurf(40, 0.45), base, { maintainedLawn: true });
+    const wornWithoutWear = composeTurfDetailTint(detail.sampleTurf(40, 0.45), base, { wear: false, edge: false, maintainedLawn: true });
 
     for (const tint of [centerTint, wornTint, wornWithoutWear]) {
       for (const channel of tint) {
@@ -122,13 +150,32 @@ describe("systemic ground detail", () => {
       // the Lawn palette is very small, so a still-dark blue channel can carry
       // a larger ratio without reading as a soil decal; keep it bounded rather
       // than forcing the red/green scale onto that noise-sensitive channel.
-      expect(tint[0]).toBeLessThan(1.22);
-      expect(tint[1]).toBeLessThan(1.22);
-      expect(tint[2]).toBeLessThan(1.36);
+      // The intentional NAIP calibration is a constant mean shift: red/blue
+      // rise relative to the legacy neon green while green falls. That uniform
+      // ratio is not spatial noise, so the blue bound is wider than the old
+      // uncalibrated wear-only bound; spatial wear/noise assertions below still
+      // protect the continuous variation riding on top of it.
+      expect(tint[0]).toBeLessThan(1.34);
+      expect(tint[1]).toBeLessThan(1.12);
+      expect(tint[2]).toBeLessThan(1.98);
     }
     expect(wornTint[0]).toBeLessThan(centerTint[0]);
     expect(wornTint[1]).toBeLessThan(centerTint[1]);
     expect(wornWithoutWear[1]).toBeGreaterThan(wornTint[1]);
+
+    const ordinaryGrassTint = composeTurfDetailTint(detail.sampleTurf(40, 12), base);
+    expect(ordinaryGrassTint[0]).toBeLessThan(centerTint[0]);
+    expect(ordinaryGrassTint[1]).toBeGreaterThan(centerTint[1]);
+    expect(ordinaryGrassTint[2]).toBeLessThan(centerTint[2]);
+    expect(ordinaryGrassTint[2]).toBeLessThan(1.36);
+  });
+
+  it("keys the maintained-turf calibration only to the designed central Lawn area", () => {
+    const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const detail = createGroundDetailLookup(world.areas, world.lines, world.points);
+    expect(detail.sampleTurf(-66.71, 88.93).regionId).toBe(DESIGNED_CENTRAL_LAWN_AREA_ID);
+    expect(detail.sampleTurf(-66.114, 156.073).regionId).toBe(DESIGNED_CENTRAL_LAWN_AREA_ID);
+    expect(detail.sampleTurf(-84, 613).regionId).not.toBe(DESIGNED_CENTRAL_LAWN_AREA_ID);
   });
 
   it("keeps the production detail index spatially bounded and deterministic", () => {

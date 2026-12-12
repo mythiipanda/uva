@@ -406,8 +406,14 @@ describe("ground cover system regeneration and budget", () => {
     }
     expect(green / productionNear.count).toBeGreaterThan(0.16);
     expect(green / productionNear.count).toBeLessThan(0.34);
-    expect(red / productionNear.count).toBeLessThan(0.18);
-    expect(blue / productionNear.count).toBeLessThan(0.1);
+    // The maintained-turf calibration intentionally raises red/blue relative
+    // to the legacy neon green while keeping both channels below green. These
+    // linear-space bounds reject a brown/grey shift without freezing the old
+    // oversaturated channel separation.
+    expect(red / productionNear.count).toBeLessThan(0.205);
+    expect(blue / productionNear.count).toBeLessThan(0.14);
+    expect(red).toBeLessThan(green);
+    expect(blue).toBeLessThan(green);
     expect(maxLuminance - minLuminance).toBeLessThan(0.065);
     cover.dispose();
     productionCover.dispose();

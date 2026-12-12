@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { QualityLevel, Season } from "@/types/game";
 import type { Vec2, WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
-import { GRASS, GRASS_DARK, GRASS_DRY } from "../materials/palette";
+import { GRASS_DARK, GRASS_DRY } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
 import { turfMicrotextureActiveUniform, turfMicrotextureAtlasTexture } from "../render/turf-microtexture";
 import { QUALITY_PROFILES } from "../render/quality";
@@ -16,6 +16,7 @@ import {
   createGroundDetailLookup,
   fillLeafLitterInstances,
   leafLitterColor,
+  MAINTAINED_TURF_REFERENCE_HEX,
   type GroundDetailLookup,
 } from "./ground-detail";
 
@@ -155,7 +156,10 @@ function turfKindFor(regionKind: "grass" | "sports" | null, regionId: string | n
 
 function grassColor(season: Season, a: number, b: number, kind: TurfKind, out: THREE.Color): void {
   if (kind === "lawn") {
-    out.setHex(GRASS);
+    // Shared calibrated maintained-turf mean. The constant is owned by
+    // ground-detail so terrain vertex tint and carrier albedo cannot diverge
+    // into the bright near/far boundary that read as a synthetic carpet seam.
+    out.setHex(MAINTAINED_TURF_REFERENCE_HEX);
     if (season === "winter") out.lerp(turfWornColor, 0.26);
     else if (season === "autumn") out.lerp(turfShadowColor, 0.035);
     else if (season === "spring") out.offsetHSL(-0.003, 0.012, 0.006);
@@ -855,14 +859,35 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
             uvaTurfPhotoP.x * 0.754710 + uvaTurfPhotoP.y * 0.656059,
             -uvaTurfPhotoP.x * 0.656059 + uvaTurfPhotoP.y * 0.754710
           ) + vec2(0.571, 0.191);
-          float uvaTurfPhotoBlend = smoothstep(0.28, 0.72, uvaValueNoise(uvaTurfP * 0.073 + vec2(17.9, 4.6)));
+          // The two reads keep the donor's authored 1.4 m physical scale, but
+          // their phase is translated by the already evaluated moisture/care
+          // fields before sampling. This is a bounded low-frequency domain
+          // shift (up to about 23 cm of ground position at the authored 1.4 m
+          // tile scale), not rescaling, mirroring, lattice repetition, or another texture fetch: local blade/meso
+          // feature sizes remain intact while identical donor motifs cannot
+          // reappear in the same screen position every tile. The meso care
+          // octave also modulates the A/B blend so neither rotated realization
+          // owns multi-metre patches continuously.
+          vec2 uvaTurfPhotoDomainWarp = vec2(
+            (uvaTurfToneBroad - 0.5) * 0.19 + (uvaTurfDryClose - 0.5) * 0.07,
+            (uvaTurfDryBroad - 0.5) * 0.19 + (uvaTurfToneClose - 0.5) * 0.07
+          );
+          uvaTurfPhotoUvA += uvaTurfPhotoDomainWarp;
+          uvaTurfPhotoUvB += vec2(-uvaTurfPhotoDomainWarp.y, uvaTurfPhotoDomainWarp.x) * 0.73;
+          float uvaTurfPhotoBlendLow = smoothstep(0.28, 0.72, uvaValueNoise(uvaTurfP * 0.073 + vec2(17.9, 4.6)));
+          float uvaTurfPhotoBlend = clamp(uvaTurfPhotoBlendLow + (uvaTurfToneClose - 0.5) * 0.24, 0.0, 1.0);
           float uvaTurfPhotoLodBias = clamp(log2(max(uvaTurfPixelPitch / 0.002734375, 1.0)) * 0.08, 0.0, 0.55);
           vec4 uvaTurfPhotoSampleA = texture2D(uvaTurfMicrotextureAtlas, uvaTurfPhotoUvA, uvaTurfPhotoLodBias);
           vec4 uvaTurfPhotoSampleB = texture2D(uvaTurfMicrotextureAtlas, uvaTurfPhotoUvB, uvaTurfPhotoLodBias);
           vec4 uvaTurfPhotoSample = mix(uvaTurfPhotoSampleA, uvaTurfPhotoSampleB, uvaTurfPhotoBlend);
           uvaTurfPhotoMicroCentered = (uvaTurfPhotoSample.r * 2.0 - 1.0) * 0.55 * uvaTurfPhotoMicroMask;
           uvaTurfPhotoMesoCentered = (uvaTurfPhotoSample.g * 2.0 - 1.0) * 0.18 * uvaTurfPhotoMesoMask;
-          uvaTurfPhotoBroadMesoCentered = (uvaTurfPhotoSample.b * 2.0 - 1.0) * 0.14 * uvaTurfPhotoBroadMesoMask;
+          // Keep donor broad-meso as a close/mid residual rather than letting
+          // the repeated 1.4 m tile own large light patches. Continuous
+          // nonrepeating moisture/fertility fields below carry most broad tone;
+          // this reduced amplitude preserves the measured residual scale
+          // without stamping the same donor quilt across the Lawn.
+          uvaTurfPhotoBroadMesoCentered = (uvaTurfPhotoSample.b * 2.0 - 1.0) * 0.08 * uvaTurfPhotoBroadMesoMask;
           uvaTurfPhotoChromaCentered = (uvaTurfPhotoSample.a * 2.0 - 1.0) * 0.055 * uvaTurfPhotoMask;
         }
         // Where the photographic carrier is active, partially soften the older
@@ -980,7 +1005,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // in review.
         float uvaTurfFiberContrast = uvaTurfFiberSigned * 0.88 + (uvaTurfFiberCoverage - 0.18) * 0.68;
         float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade * uvaTurfPhotoSyntheticFiberShare * uvaTurfWearFiberHeight;
-        float uvaTurfPhotoLuminance = uvaTurfPhotoMicroCentered * 0.55 + uvaTurfPhotoMesoCentered * 0.72 + uvaTurfPhotoBroadMesoCentered * 1.45;
+        float uvaTurfPhotoLuminance = uvaTurfPhotoMicroCentered * 0.55 + uvaTurfPhotoMesoCentered * 0.72 + uvaTurfPhotoBroadMesoCentered * 0.85;
         float uvaTurfPhotoGreenChroma = uvaTurfPhotoChromaCentered * 0.62;
         // Restrained broad tonal variation: low-frequency enough to read as
         // maintained turf rather than noise, and luminance-led so it does not
@@ -991,17 +1016,21 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
           (uvaTurfToneBroad - 0.5) * (1.0 - smoothstep(34.0, 95.0, uvaTurfDistance)) * 0.68 +
           (uvaTurfToneClose - 0.5) * (1.0 - smoothstep(9.0, 30.0, uvaTurfDistance)) * 0.32;
         float uvaTurfDistanceFade = smoothstep(7.0, 22.0, uvaTurfDistance);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.52);
+        // The calibrated carpet uniform is now the same mean carried by the
+        // terrain tint, so distance agreement no longer needs to flatten half
+        // of the continuous moisture/mowing/photo-residual signal into one
+        // synthetic solid green. Keep a smaller mean-alignment mix only.
+        diffuseColor.rgb = mix(diffuseColor.rgb, uvaTurfCarpetColor, uvaTurfDistanceFade * 0.34);
         // Broad olive/brown wear and moisture variation. This is deliberately
         // low-frequency and luminance/hue restrained: it should break the
         // neon-green carpet into living turf without becoming dry yellow
         // patchwork or erasing the measured green Lawn identity.
         float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.62 + (uvaTurfDryClose - 0.5) * 0.38) * 1.55, -0.18, 0.18) * (1.0 - smoothstep(42.0, 92.0, uvaTurfDistance));
         float uvaTurfSparseCentered = 0.81 - uvaTurfDensity;
-        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 * (1.0 - uvaTurfWearAmount * 0.35) + uvaTurfToneCentered * 0.2 + uvaTurfDryCentered * 0.12 + uvaTurfMowingCentered - uvaTurfSparseCentered * 0.035 + uvaTurfPhotoLuminance;
-        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.18 + uvaTurfSparseCentered * 0.06;
-        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.045 - uvaTurfSparseCentered * 0.035;
-        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.25 - uvaTurfSparseCentered * 0.16;
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 * (1.0 - uvaTurfWearAmount * 0.35) + uvaTurfToneCentered * 0.31 + uvaTurfDryCentered * 0.16 + uvaTurfMowingCentered - uvaTurfSparseCentered * 0.035 + uvaTurfPhotoLuminance;
+        diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.22 + uvaTurfSparseCentered * 0.06;
+        diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.06 - uvaTurfSparseCentered * 0.035;
+        diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.3 - uvaTurfSparseCentered * 0.16;
         // Measured entrance/circulation influence is continuous across shared
         // carrier corners. Its visual signature is shorter/sparser fiber plus
         // restrained olive desaturation and value loss; it is deliberately not
@@ -1032,7 +1061,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * (1.0 - uvaTurfWearAmount * 0.35) * 0.08 + uvaTurfToneCentered * 0.012 + uvaTurfMowingCentered * 0.16 + uvaTurfPhotoMicroCentered * 0.085 + uvaTurfPhotoMesoCentered * 0.045 + uvaTurfPhotoBroadMesoCentered * 0.025, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v23-turfphoto1-macrostructure1`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v24-turfgrade1-macrostructure1`;
 }
 
 export interface GroundCoverOptions {
