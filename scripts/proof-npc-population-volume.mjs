@@ -7,7 +7,7 @@ import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "r6liveproof1-npc-visibility-attribution";
+const LANE_ID = "r5lifecomp1";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const PRODUCTION_SEED = 1819;
@@ -24,6 +24,7 @@ const BANDS = [
 ];
 const VIEWS = [
   { id: "rotunda-east-colonnade-life", x: -17.121, z: 64.196, yaw: -1.308997 },
+  { id: "lawn-axis-north-to-rotunda", x: -66.114, z: 156.073, yaw: -0.40151 },
   { id: "lawn-crossing-corridor", x: -66.114, z: 156.073, yaw: -2.356194 },
   { id: "commerce-cobb-actual-walk", x: 25, z: 317, yaw: -1.123479 },
   { id: "new-cabell-west-circulation", x: -204, z: 345, yaw: 0.587393 },
@@ -58,6 +59,10 @@ function releaseBrowserProofLock() {
   if (owner !== LANE_ID) throw new Error(`refusing to release browser proof lock owned by ${owner}`);
   unlinkSync(ownerPath);
   rmdirSync(LOCK_DIR);
+}
+
+function isBrowserLifecycleError(error) {
+  return /target page, context or browser has been closed|target closed|browser has been closed/i.test(String(error?.message ?? error));
 }
 
 function percentile(values, p) {
@@ -422,7 +427,7 @@ function evaluateContinuousEvidenceIntegrity(view, seedResults) {
   const violations = [];
   const requirements = {
     evidenceOnly: true,
-    cohortHistory: "one continuous deterministic cohort starts at the normal browser spawn, then follows the same five teleport poses in order with no NPC reset; nominal 10Hz integration cannot exactly reproduce browser rAF timing",
+    cohortHistory: "one continuous deterministic cohort starts at the normal browser spawn, then follows the same six teleport poses in order with no NPC reset; nominal 10Hz integration cannot exactly reproduce browser rAF timing",
     exactCaptureSeconds: [5, 20, 35],
   };
   for (const row of seedResults) {
@@ -475,7 +480,7 @@ async function simulatePopulationProof(root) {
 
     // The browser enters at INITIAL_SPAWN, waits for the world and a renderer
     // stabilization interval, then teleports continuously through all proof
-    // poses. NPCs are never reset. These nominal 2.5s + five 35s fixed steps
+    // poses. NPCs are never reset. These nominal 2.5s + six 35s fixed steps
     // reproduce that ordering, while the report explicitly discloses that rAF
     // variable frame timing makes exact bit-for-bit browser equivalence impossible.
     for (let frame = 0; frame < 25; frame += 1) system.update(1 / SIMULATION_HZ, ctx);
@@ -612,172 +617,219 @@ try {
   const buildingIndex = makeBuildingIndex(world);
   const consoleErrors = [];
   const pageErrors = [];
-  browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
-  });
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.addInitScript(() => {
-    window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
-      version: 2,
-      state: {
-        settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
-        customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
-        discoveredLandmarks: [],
-        foundMarks: [],
-      },
-    }));
-  });
+  const launchProofSession = async () => {
+    const nextBrowser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+    const nextPage = await nextBrowser.newPage({ viewport: { width: 1280, height: 800 } });
+    nextPage.on("console", (message) => {
+      if (message.type() === "error") consoleErrors.push(message.text());
+    });
+    nextPage.on("pageerror", (error) => pageErrors.push(error.message));
+    await nextPage.addInitScript(() => {
+      window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
+        version: 2,
+        state: {
+          settings: { qualityPreference: "high", season: "autumn", timeOfDay: "day", sound: false, reducedMotion: true, firstPerson: true },
+          customization: { displayName: "Proof", skinTone: "#C68642", shirtColor: "#E57200", pantsColor: "#232D4B", hat: "cap" },
+          discoveredLandmarks: [],
+          foundMarks: [],
+        },
+      }));
+    });
 
-  const separator = url.includes("?") ? "&" : "?";
-  await page.goto(`${url}${separator}${UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM}=1&uvaPerfAttrib=ring&uvaPerfAttribCapacity=1200`, { waitUntil: "domcontentloaded" });
-  const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
-  await menuButton.waitFor({ state: "visible", timeout: 90000 });
-  await menuButton.click({ timeout: 60000 });
-  await page.waitForFunction(() => window.__UVA_PERF__?.getWorldLoading?.().phase === "ready", undefined, { timeout: 90000 });
-  await page.waitForTimeout(2500);
-  await page.evaluate(() => {
-    const main = document.querySelector("main");
-    if (main) [...main.children].forEach((child, index) => {
-      if (index > 0 && child instanceof HTMLElement) child.style.display = "none";
+    const separator = url.includes("?") ? "&" : "?";
+    await nextPage.goto(`${url}${separator}${UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM}=1&uvaPerfAttrib=ring&uvaPerfAttribCapacity=1200`, { waitUntil: "domcontentloaded" });
+    const menuButton = nextPage.getByRole("button", { name: /enter the grounds/i }).first();
+    await menuButton.waitFor({ state: "visible", timeout: 90000 });
+    await menuButton.click({ timeout: 60000 });
+    await nextPage.waitForFunction(() => window.__UVA_PERF__?.getWorldLoading?.().phase === "ready", undefined, { timeout: 90000 });
+    await nextPage.waitForTimeout(2500);
+    await nextPage.evaluate(() => {
+      const main = document.querySelector("main");
+      if (main) [...main.children].forEach((child, index) => {
+        if (index > 0 && child instanceof HTMLElement) child.style.display = "none";
+      });
+      const root = document.querySelector("#root");
+      [...document.body.children].forEach((child) => {
+        if (child !== root && child instanceof HTMLElement && child.tagName !== "SCRIPT") child.style.display = "none";
+      });
     });
-    const root = document.querySelector("#root");
-    [...document.body.children].forEach((child) => {
-      if (child !== root && child instanceof HTMLElement && child.tagName !== "SCRIPT") child.style.display = "none";
+    const rendererString = await nextPage.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
+      if (!gl) return "unavailable";
+      const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+      return debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     });
-  });
-  const webglRendererString = await page.evaluate(() => {
-    const canvas = document.querySelector("canvas");
-    const gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
-    if (!gl) return "unavailable";
-    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
-    return debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-  });
+    return { browser: nextBrowser, page: nextPage, webglRendererString: rendererString };
+  };
+
+  let session = await launchProofSession();
+  browser = session.browser;
+  let page = session.page;
+  let webglRendererString = session.webglRendererString;
 
   const results = [];
   const poseViolations = [];
   const captureViolations = [];
-  for (const [index, view] of VIEWS.entries()) {
-    const yaw = view.yaw;
-    const groundY = terrain.sampleHeight(view.x, view.z);
-    const viewStartedAt = Date.now();
-    await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
-      window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
-      window.__UVA_PERF__?.resetPerfAttribution();
-    }, { x: view.x, z: view.z, yaw, groundY });
-    await page.waitForTimeout(1100);
-    await page.waitForFunction(() => (window.__UVA_PERF__?.getRendererInfo?.().triangles ?? 0) > 0, undefined, { timeout: 30000 });
-    await page.evaluate(() => window.__UVA_PERF__?.drainPerfAttributionSamples() ?? []);
-    await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
-
-    const screenshots = {};
-    const captureStates = {};
-    const playerStates = {};
-    const captureElapsedMs = {};
-    const npcProofStates = {};
-    const npcProofPostStates = {};
-    const attributionCaptures = {};
-    const projectionSync = {};
-    const allSamples = [];
-    const captureAt = async (labelSuffix, targetElapsedMs) => {
-      await page.waitForTimeout(Math.max(0, targetElapsedMs - (Date.now() - viewStartedAt)));
-      captureElapsedMs[labelSuffix] = Date.now() - viewStartedAt;
-      const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}-${labelSuffix}.png`;
-      // Sample copied live state immediately around the compositor capture.
-      // The pre/post timestamps quantify the unavoidable non-atomic boundary:
-      // proof tooling cannot pause NPC simulation without violating the zero
-      // behavior-change contract, and Playwright cannot couple a screenshot to
-      // an in-page read in one browser primitive.
-      const state = await page.evaluate(() => ({
-        player: window.__UVA_PERF__?.getPlayer() ?? null,
-        capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
-        npcProof: window.__UVA_PERF__?.getNpcProofState?.() ?? null,
-        samples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
-      }));
-      await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
-      const postNpcProof = await page.evaluate(() => window.__UVA_PERF__?.getNpcProofState?.() ?? null);
-      screenshots[labelSuffix] = filename;
-      captureStates[labelSuffix] = state.capture;
-      playerStates[labelSuffix] = state.player;
-      npcProofStates[labelSuffix] = state.npcProof;
-      npcProofPostStates[labelSuffix] = postNpcProof;
-      projectionSync[labelSuffix] = {
-        preCaptureElapsedMs: captureElapsedMs[labelSuffix],
-        preCapturedAtMs: state.npcProof?.capturedAtMs ?? null,
-        postCapturedAtMs: postNpcProof?.capturedAtMs ?? null,
-        preToPostHookDeltaMs: state.npcProof && postNpcProof ? round(postNpcProof.capturedAtMs - state.npcProof.capturedAtMs, 3) : null,
-        atomicWithPixels: false,
-        boundary: "NPC state is sampled immediately before and after screenshot capture without pausing simulation; projection labels are therefore exact for the sampled states and approximate within the measured pre/post interval for pixels",
-      };
-      if (state.npcProof?.camera) {
-        const rows = state.npcProof.npcs.map((npc) => attributeNpcVisibility(npc, state.npcProof.camera, buildingIndex, terrain));
-        attributionCaptures[labelSuffix] = {
-          capturedAtMs: state.npcProof.capturedAtMs,
-          camera: state.npcProof.camera,
-          rows,
-          summary: summarizeAttribution(rows),
-        };
-      } else {
-        attributionCaptures[labelSuffix] = { error: "missing copied NPC proof state or camera", rows: [], summary: summarizeAttribution([]) };
-        captureViolations.push(`${view.id}/${labelSuffix}: missing copied NPC proof state/camera`);
-      }
-      allSamples.push(...state.samples);
-      if (!state.player) poseViolations.push(`${view.id}/${labelSuffix}: missing player state`);
-      else {
-        if (Math.abs(state.player.x - view.x) > 0.001 || Math.abs(state.player.z - view.z) > 0.001) {
-          poseViolations.push(`${view.id}/${labelSuffix}: position (${state.player.x},${state.player.z}) != (${view.x},${view.z})`);
+  const viewsPerBrowserSegment = 3;
+  const viewSegments = [];
+  for (let startIndex = 0; startIndex < VIEWS.length; startIndex += viewsPerBrowserSegment) {
+    viewSegments.push(VIEWS.slice(startIndex, startIndex + viewsPerBrowserSegment));
+  }
+  const browserSegmentRestarts = [];
+  for (const [segmentIndex, segmentViews] of viewSegments.entries()) {
+    let segmentRestarted = false;
+    for (;;) {
+      const resultsBeforeSegment = results.length;
+      try {
+        // Keep each half of the matrix continuous without resetting NPCs, but
+        // use a fresh browser at the disclosed midpoint. This bounds the shared
+        // Vulkan/Chromium crash exposure while preserving no-reset evidence inside
+        // each segment; the machine simulation remains the full six-view sequence.
+        if (segmentIndex > 0 || segmentRestarted) {
+          if (browser) await browser.close().catch(() => {});
+          session = await launchProofSession();
+          browser = session.browser;
+          page = session.page;
+          webglRendererString = session.webglRendererString;
         }
-        if (Math.abs(state.player.yaw - yaw) > 0.000001) {
-          poseViolations.push(`${view.id}/${labelSuffix}: yaw ${state.player.yaw} != ${yaw}`);
+        for (const [localIndex, view] of segmentViews.entries()) {
+          const index = segmentIndex * viewsPerBrowserSegment + localIndex;
+          const yaw = view.yaw;
+          const groundY = terrain.sampleHeight(view.x, view.z);
+          const viewStartedAt = Date.now();
+          await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
+            window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
+            window.__UVA_PERF__?.resetPerfAttribution();
+          }, { x: view.x, z: view.z, yaw, groundY });
+          await page.waitForTimeout(1100);
+          await page.waitForFunction(() => (window.__UVA_PERF__?.getRendererInfo?.().triangles ?? 0) > 0, undefined, { timeout: 30000 });
+          await page.evaluate(() => window.__UVA_PERF__?.drainPerfAttributionSamples() ?? []);
+          await page.evaluate(() => window.__UVA_PERF__?.resetPerfAttribution());
+
+          const screenshots = {};
+          const captureStates = {};
+          const playerStates = {};
+          const captureElapsedMs = {};
+          const npcProofStates = {};
+          const npcProofPostStates = {};
+          const attributionCaptures = {};
+          const projectionSync = {};
+          const allSamples = [];
+          const captureAt = async (labelSuffix, targetElapsedMs) => {
+            await page.waitForTimeout(Math.max(0, targetElapsedMs - (Date.now() - viewStartedAt)));
+            captureElapsedMs[labelSuffix] = Date.now() - viewStartedAt;
+            const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}-${labelSuffix}.png`;
+            // Sample copied live state immediately around the compositor capture.
+            // The pre/post timestamps quantify the unavoidable non-atomic boundary:
+            // proof tooling cannot pause NPC simulation without violating the zero
+            // behavior-change contract, and Playwright cannot couple a screenshot to
+            // an in-page read in one browser primitive.
+            const state = await page.evaluate(() => ({
+              player: window.__UVA_PERF__?.getPlayer() ?? null,
+              capture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
+              npcProof: window.__UVA_PERF__?.getNpcProofState?.() ?? null,
+              samples: window.__UVA_PERF__?.drainPerfAttributionSamples() ?? [],
+            }));
+            await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+            const postNpcProof = await page.evaluate(() => window.__UVA_PERF__?.getNpcProofState?.() ?? null);
+            screenshots[labelSuffix] = filename;
+            captureStates[labelSuffix] = state.capture;
+            playerStates[labelSuffix] = state.player;
+            npcProofStates[labelSuffix] = state.npcProof;
+            npcProofPostStates[labelSuffix] = postNpcProof;
+            projectionSync[labelSuffix] = {
+              preCaptureElapsedMs: captureElapsedMs[labelSuffix],
+              preCapturedAtMs: state.npcProof?.capturedAtMs ?? null,
+              postCapturedAtMs: postNpcProof?.capturedAtMs ?? null,
+              preToPostHookDeltaMs: state.npcProof && postNpcProof ? round(postNpcProof.capturedAtMs - state.npcProof.capturedAtMs, 3) : null,
+              atomicWithPixels: false,
+              boundary: "NPC state is sampled immediately before and after screenshot capture without pausing simulation; projection labels are therefore exact for the sampled states and approximate within the measured pre/post interval for pixels",
+            };
+            if (state.npcProof?.camera) {
+              const rows = state.npcProof.npcs.map((npc) => attributeNpcVisibility(npc, state.npcProof.camera, buildingIndex, terrain));
+              attributionCaptures[labelSuffix] = {
+                capturedAtMs: state.npcProof.capturedAtMs,
+                camera: state.npcProof.camera,
+                rows,
+                summary: summarizeAttribution(rows),
+              };
+            } else {
+              attributionCaptures[labelSuffix] = { error: "missing copied NPC proof state or camera", rows: [], summary: summarizeAttribution([]) };
+              captureViolations.push(`${view.id}/${labelSuffix}: missing copied NPC proof state/camera`);
+            }
+            allSamples.push(...state.samples);
+            if (!state.player) poseViolations.push(`${view.id}/${labelSuffix}: missing player state`);
+            else {
+              if (Math.abs(state.player.x - view.x) > 0.001 || Math.abs(state.player.z - view.z) > 0.001) {
+                poseViolations.push(`${view.id}/${labelSuffix}: position (${state.player.x},${state.player.z}) != (${view.x},${view.z})`);
+              }
+              if (Math.abs(state.player.yaw - yaw) > 0.000001) {
+                poseViolations.push(`${view.id}/${labelSuffix}: yaw ${state.player.yaw} != ${yaw}`);
+              }
+            }
+            if (state.capture?.proofHideLocalAvatar !== true || state.capture?.localAvatarGroupVisible !== false) {
+              captureViolations.push(`${view.id}/${labelSuffix}: local avatar hide state invalid ${JSON.stringify(state.capture)}`);
+            }
+            if (state.capture?.proofHideNpcs !== false || state.capture?.npcGroupVisible !== true) {
+              captureViolations.push(`${view.id}/${labelSuffix}: NPC visibility state invalid ${JSON.stringify(state.capture)}`);
+            }
+            if (state.npcProof?.camera?.matrixWorldInverseConsistent !== true || state.npcProof?.camera?.matrixWorldTransformConsistent !== true) {
+              captureViolations.push(`${view.id}/${labelSuffix}: camera matrix not render-fresh ${JSON.stringify(state.npcProof?.camera ? {
+                inverseMaxAbsError: state.npcProof.camera.matrixWorldInverseMaxAbsError,
+                transformMaxAbsError: state.npcProof.camera.matrixWorldTransformMaxAbsError,
+              } : null)}`);
+            }
+          };
+
+          // The teleport happens at t00. Renderer stabilization consumes about one
+          // second, then these waits put the captures at the required t05/t20/t35
+          // rather than selecting one lucky frame.
+          await captureAt("t05", 5000);
+          await captureAt("t20", 20000);
+          await captureAt("t35", 35000);
+
+          const state = await page.evaluate(() => ({
+            renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
+          }));
+          const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).length;
+          const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).length;
+          results.push({
+            id: view.id,
+            screenshot: screenshots.t05,
+            screenshots,
+            captureStates,
+            playerStates,
+            captureElapsedMs,
+            npcProofStates,
+            npcProofPostStates,
+            attributionCaptures,
+            projectionSync,
+            x: view.x,
+            z: view.z,
+            yaw: round(yaw, 6),
+            browserSegment: segmentIndex,
+            browserSegmentRestarted: segmentRestarted,
+            renderer: state.renderer,
+            capture: captureStates.t35,
+            perf: perfSummary(allSamples),
+            rafTimingEvidence: rafDeltaSummary(allSamples),
+            collision: { circleHits, capsuleHits },
+          });
         }
+        break;
+      } catch (error) {
+        if (!isBrowserLifecycleError(error) || segmentRestarted) throw error;
+        segmentRestarted = true;
+        results.splice(resultsBeforeSegment);
+        browserSegmentRestarts.push({
+          segmentIndex,
+          viewIds: segmentViews.map((view) => view.id),
+          error: String(error?.message ?? error),
+          boundary: "browser segment restarted once after infrastructure failure; captures in the restarted segment are continuous with each other but not with the failed partial attempt",
+        });
       }
-      if (state.capture?.proofHideLocalAvatar !== true || state.capture?.localAvatarGroupVisible !== false) {
-        captureViolations.push(`${view.id}/${labelSuffix}: local avatar hide state invalid ${JSON.stringify(state.capture)}`);
-      }
-      if (state.capture?.proofHideNpcs !== false || state.capture?.npcGroupVisible !== true) {
-        captureViolations.push(`${view.id}/${labelSuffix}: NPC visibility state invalid ${JSON.stringify(state.capture)}`);
-      }
-      if (state.npcProof?.camera?.matrixWorldInverseConsistent !== true || state.npcProof?.camera?.matrixWorldTransformConsistent !== true) {
-        captureViolations.push(`${view.id}/${labelSuffix}: camera matrix not render-fresh ${JSON.stringify(state.npcProof?.camera ? {
-          inverseMaxAbsError: state.npcProof.camera.matrixWorldInverseMaxAbsError,
-          transformMaxAbsError: state.npcProof.camera.matrixWorldTransformMaxAbsError,
-        } : null)}`);
-      }
-    };
-
-    // The teleport happens at t00. Renderer stabilization consumes about one
-    // second, then these waits put the captures at the required t05/t20/t35
-    // rather than selecting one lucky frame.
-    await captureAt("t05", 5000);
-    await captureAt("t20", 20000);
-    await captureAt("t35", 35000);
-
-    const state = await page.evaluate(() => ({
-      renderer: window.__UVA_PERF__?.getRendererInfo() ?? null,
-    }));
-    const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).length;
-    const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).length;
-    results.push({
-      id: view.id,
-      screenshot: screenshots.t05,
-      screenshots,
-      captureStates,
-      playerStates,
-      captureElapsedMs,
-      npcProofStates,
-      npcProofPostStates,
-      attributionCaptures,
-      projectionSync,
-      x: view.x,
-      z: view.z,
-      yaw: round(yaw, 6),
-      renderer: state.renderer,
-      capture: captureStates.t35,
-      perf: perfSummary(allSamples),
-      rafTimingEvidence: rafDeltaSummary(allSamples),
-      collision: { circleHits, capsuleHits },
-    });
+    }
   }
 
   const simulation = await simulatePopulationProof(sourceRoot);
@@ -795,10 +847,12 @@ try {
     url,
     proofComposition: {
       method: "browser-correlated attribution: copied live NPC/camera state at fixed t05/t20/t35, Three.js perspective projection, deterministic horizontal building/ground LOS evidence, plus a continuous-cohort-order nominal 10Hz machine simulation (production seed 1819 and robustness seeds 1/3/5/7/9); angular census is evidence context, not pixel visibility",
-      cohortBoundary: "browser is continuous through all teleports with no NPC reset. Machine evidence reproduces that logical order and no-reset lifecycle at nominal fixed timing, but exact frame-by-frame equivalence is impossible because browser NPC integration consumes nondeterministic rAF/load/event-loop dt; this boundary is disclosed rather than hidden",
+      cohortBoundary: "browser evidence is continuous with no NPC reset inside two disclosed three-view segments (views 1-3, then views 4-6 in a fresh browser). The midpoint fresh-browser boundary resets the live browser cohort and is explicit rather than hidden. Machine evidence reproduces the full six-view logical order and no-reset lifecycle at nominal fixed timing, but exact frame-by-frame equivalence is impossible because browser NPC integration consumes nondeterministic rAF/load/event-loop dt",
       runtimeCostCeiling: "behavioral population/circulation cost is measured rather than assumed; copied projection state is constructed only when proof tooling explicitly invokes the diagnostic hook",
       suggestedRuntimeEvidenceThresholds: "calibration-only, not committed occupancy acceptance: inspect exact browser attribution; future lifecycle evidence requires full cohort slots dominated by nonlocal legacy walkers while approach-capable local corridors remain underfilled; future pose/occlusion dominance requires angularly present walkers classified occluded/edge/out-of-frame; future presence/low-fi dominance requires visible walking-scale walkers in at least two of three core captures",
     },
+    browserSegments: viewSegments.map((segmentViews, segmentIndex) => ({ segmentIndex, viewIds: segmentViews.map((view) => view.id), continuousWithinSegment: true })),
+    browserSegmentRestarts,
     webglRendererString,
     hardwareAcceleration: !/swiftshader|llvmpipe|unavailable/i.test(webglRendererString),
     results,
