@@ -3,6 +3,8 @@ import {
   BRICK,
   BRICK_DARK,
   CENTRAL_UNIT_PAVER_FIELD_KEY,
+  CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY,
+  CENTRAL_UNIT_PAVER_HERRINGBONE_MORTAR_KEY,
   CENTRAL_UNIT_PAVER_MORTAR_KEY,
   CONCRETE,
   PARKING,
@@ -93,6 +95,20 @@ export const MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS = Object.freeze([
   "w60325396",
 ]);
 const MEASURED_CENTRAL_UNIT_PAVER_LINE_ID_SET = new Set<string>(MEASURED_CENTRAL_UNIT_PAVER_LINE_IDS);
+
+/** Directly evidenced corrective pilot inventory from R1PATHEVID1. These are
+ * the only central ways whose close licensed geotagged evidence supports
+ * 90-degree herringbone; every other central way remains the legacy running-
+ * bond subtype even when its width and lattice coincide exactly. */
+export const CENTRAL_UNIT_PAVER_HERRINGBONE_PILOT_LINE_IDS = Object.freeze([
+  "w267801642",
+  "w339379996",
+]);
+const CENTRAL_UNIT_PAVER_HERRINGBONE_PILOT_LINE_ID_SET = new Set<string>(CENTRAL_UNIT_PAVER_HERRINGBONE_PILOT_LINE_IDS);
+
+export function isCentralUnitPaverHerringbonePilotTarget(line: WorldLine): boolean {
+  return CENTRAL_UNIT_PAVER_HERRINGBONE_PILOT_LINE_ID_SET.has(line.id) && isMeasuredCentralUnitPaverTarget(line);
+}
 
 export function isMeasuredCentralUnitPaverTarget(line: WorldLine): boolean {
   if (!MEASURED_CENTRAL_UNIT_PAVER_LINE_ID_SET.has(line.id)) return false;
@@ -435,12 +451,16 @@ export function pathSurfaceColor(line: WorldLine): number {
       return CONCRETE;
     case "paving-stones":
       return line.circulation?.feature === "footway"
-        ? isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_FIELD_KEY : PAVER_SURFACE
+        ? isMeasuredCentralUnitPaverTarget(line)
+          ? isCentralUnitPaverHerringbonePilotTarget(line) ? CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY : CENTRAL_UNIT_PAVER_FIELD_KEY
+          : PAVER_SURFACE
         : PLAZA;
     case "paved":
       return PLAZA;
     case "brick":
-      return isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_FIELD_KEY : PAVER_SURFACE;
+      return isMeasuredCentralUnitPaverTarget(line)
+        ? isCentralUnitPaverHerringbonePilotTarget(line) ? CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY : CENTRAL_UNIT_PAVER_FIELD_KEY
+        : PAVER_SURFACE;
     case "gravel":
       return GRAVEL_PATH;
     case "unpaved":
@@ -520,7 +540,9 @@ export function pathSurfaceJointSpec(line: WorldLine): PathJointSpec | null {
     return {
       spacing: 0.64,
       depth: 0.034,
-      hex: isMeasuredCentralUnitPaverTarget(line) ? CENTRAL_UNIT_PAVER_MORTAR_KEY : PAVER_MORTAR,
+      hex: isMeasuredCentralUnitPaverTarget(line)
+        ? isCentralUnitPaverHerringbonePilotTarget(line) ? CENTRAL_UNIT_PAVER_HERRINGBONE_MORTAR_KEY : CENTRAL_UNIT_PAVER_MORTAR_KEY
+        : PAVER_MORTAR,
       construction: "brick-pavers",
       rhythmic,
     };
@@ -558,6 +580,45 @@ function pathFrameAt(points: readonly Vec2[], cumulative: readonly number[], sta
     uz,
     nx: uz,
     nz: -ux,
+  };
+}
+
+/** Closest-point chainage/lateral mapper in the exact metadata convention
+ * used by the continuous central paver field. It is used only to re-encode
+ * already emitted pilot joint ribbons as path-local field fragments; geometry
+ * positions, counts, and topology are unchanged. */
+function createCentralPaverPathCoordinateAt(
+  points: readonly Vec2[],
+  cumulative: readonly number[],
+  fieldHalf: number,
+): (x: number, z: number) => readonly [number, number] {
+  return (x, z) => {
+    let bestDistanceSquared = Infinity;
+    let bestStation = 0;
+    let bestLateral = 0;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = points[index]!;
+      const b = points[index + 1]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const lengthSquared = Math.max(1e-10, dx * dx + dz * dz);
+      const length = Math.sqrt(lengthSquared);
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSquared));
+      const px = a[0] + dx * t;
+      const pz = a[1] + dz * t;
+      const ox = x - px;
+      const oz = z - pz;
+      const distanceSquared = ox * ox + oz * oz;
+      if (distanceSquared < bestDistanceSquared) {
+        bestDistanceSquared = distanceSquared;
+        bestStation = cumulative[index]! + length * t;
+        // Ribbon construction uses the left normal (dz, -dx): positive lateral
+        // is left of chainage, then shifted into the field-local 0..2*fieldHalf
+        // domain by fieldHalf.
+        bestLateral = (ox * dz - oz * dx) / length + fieldHalf;
+      }
+    }
+    return [bestStation, bestLateral] as const;
   };
 }
 
@@ -798,7 +859,15 @@ function pushBrickPaverConstructionTo(
   const lattice = brickPaverLatticeForWidth(width);
   if (!lattice) return count;
   const { rowCount, rowWidth, brickLength } = lattice;
-  const targetCentral = spec.hex === CENTRAL_UNIT_PAVER_MORTAR_KEY;
+  const targetCentral = spec.hex === CENTRAL_UNIT_PAVER_MORTAR_KEY || spec.hex === CENTRAL_UNIT_PAVER_HERRINGBONE_MORTAR_KEY;
+  const targetHerringbonePilot = spec.hex === CENTRAL_UNIT_PAVER_HERRINGBONE_MORTAR_KEY;
+  const herringboneMetadata = targetHerringbonePilot
+    ? {
+        lattice,
+        herringboneSubtype: true,
+        coordinateAt: createCentralPaverPathCoordinateAt(points, cumulative, lattice.fieldHalf),
+      }
+    : undefined;
   const longitudinalJointWidth = Math.min(spec.depth, 0.012);
   const transverseJointWidth = targetCentral ? CENTRAL_PAVER_TRANSVERSE_JOINT_WIDTH : spec.depth;
   const longitudinalJointY = targetCentral ? CENTRAL_PAVER_JOINT_Y : PAVER_JOINT_Y;
@@ -812,7 +881,7 @@ function pushBrickPaverConstructionTo(
     : terrainConformance;
   for (let boundary = 1; boundary < rowCount; boundary += 1) {
     const lateral = -fieldHalf + rowWidth * boundary;
-    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalJointWidth, longitudinalJointY, spec.hex, sinkFor, 0, 1, jointConformance);
+    pushFlatRibbonTo(offsetPathPoints(points, lateral), longitudinalJointWidth, longitudinalJointY, spec.hex, sinkFor, 0, 1, jointConformance, false, herringboneMetadata);
     count += 1;
   }
 
@@ -834,6 +903,8 @@ function pushBrickPaverConstructionTo(
         0,
         1,
         jointConformance,
+        false,
+        herringboneMetadata,
       );
       count += 1;
     }

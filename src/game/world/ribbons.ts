@@ -1,5 +1,5 @@
 import type { Vec2 } from "@/types/world";
-import { CENTRAL_UNIT_PAVER_FIELD_KEY } from "../materials/palette";
+import { CENTRAL_UNIT_PAVER_FIELD_KEY, CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY } from "../materials/palette";
 import { CURVED_BLUESTONE_METADATA_RED } from "../render/materials";
 import { colorRGB, pushQuad, type GeometrySink, type SinkResolver } from "../render/merge";
 import { signedArea, valueNoise2 } from "./geo";
@@ -46,6 +46,12 @@ export function brickPaverLatticeForWidth(width: number): BrickPaverLattice | nu
 
 export const CENTRAL_UNIT_PAVER_METADATA_BASE = 12288;
 export const CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE = 16384;
+// The subtype is a high bit inside the brick-dimension field, not a second
+// row stride. Runtime central brick lengths are below 0.8192 m, so bit 8192
+// is unoccupied and keeps all valid keys within magnitude <200000 while
+// preserving exact integer noncollision with facade, curved, and bench keys.
+export const CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS = 8192;
+export const CENTRAL_UNIT_PAVER_HERRINGBONE_SUBTYPE = 1;
 export const CENTRAL_UNIT_PAVER_DIMENSION_SCALE = 10000;
 
 /** Negative-red metadata key, deliberately above the facade metadata magnitude
@@ -53,15 +59,53 @@ export const CENTRAL_UNIT_PAVER_DIMENSION_SCALE = 10000;
  * length in 0.1 mm units; the stride field carries row count. Because all
  * current measured target footways use brickLength = rowWidth * 2, row width
  * and field half are derivable exactly enough without another channel. */
-export function encodeCentralUnitPaverMetadataRed(lattice: BrickPaverLattice): number | null {
+export function encodeCentralUnitPaverMetadataRed(lattice: BrickPaverLattice, herringboneSubtype = false): number | null {
   if (Math.abs(lattice.brickLength - lattice.rowWidth * 2) > 0.0002) return null;
   const brickUnits = Math.round(lattice.brickLength * CENTRAL_UNIT_PAVER_DIMENSION_SCALE);
-  if (brickUnits <= 0 || brickUnits >= CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE) return null;
+  if (brickUnits <= 0 || brickUnits >= CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS) return null;
   return -(
     CENTRAL_UNIT_PAVER_METADATA_BASE
     + lattice.rowCount * CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE
     + brickUnits
+    + (herringboneSubtype ? CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS : 0)
   );
+}
+
+export interface CentralUnitPaverMetadataDecode {
+  rowCount: number;
+  brickLength: number;
+  rowWidth: number;
+  fieldHalf: number;
+  herringboneSubtype: boolean;
+}
+
+/** TypeScript decoder mirrored by the solid-material shader. Subtype zero is
+ * byte-for-byte the legacy running-bond ownership; subtype one is emitted only
+ * through the exact positive herringbone pilot routing key, never inferred
+ * from width or lattice dimensions. */
+export function decodeCentralUnitPaverMetadataRed(red: number): CentralUnitPaverMetadataDecode | null {
+  const packed = Math.floor(-red + 0.5) - CENTRAL_UNIT_PAVER_METADATA_BASE;
+  if (!(packed >= 0)) return null;
+  const rowCount = Math.floor(packed / CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE);
+  const brickUnitsPacked = packed - rowCount * CENTRAL_UNIT_PAVER_METADATA_ROW_STRIDE;
+  const subtype = Math.floor(brickUnitsPacked / CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS);
+  const brickUnits = brickUnitsPacked - subtype * CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS;
+  if (subtype > 1 || rowCount < 3.5 || rowCount > 6.5 || brickUnits <= 1000 || brickUnits >= CENTRAL_UNIT_PAVER_METADATA_SUBTYPE_FLAG_UNITS) return null;
+  const brickLength = brickUnits / CENTRAL_UNIT_PAVER_DIMENSION_SCALE;
+  const rowWidth = brickLength * 0.5;
+  return {
+    rowCount,
+    brickLength,
+    rowWidth,
+    fieldHalf: rowWidth * rowCount * 0.5,
+    herringboneSubtype: subtype === CENTRAL_UNIT_PAVER_HERRINGBONE_SUBTYPE,
+  };
+}
+
+export interface CentralUnitPaverMetadataEmission {
+  lattice: BrickPaverLattice;
+  herringboneSubtype: boolean;
+  coordinateAt?: (x: number, z: number) => readonly [number, number];
 }
 
 const NEW_CABELL_TERRACE_CHAINAGE = (() => {
@@ -349,6 +393,7 @@ export function pushFlatRibbonTo(
   tintScale = 1,
   terrainConformance?: TerrainConformance,
   newCabellBluestoneMetadata = false,
+  centralUnitPaverMetadata?: CentralUnitPaverMetadataEmission,
 ): void {
   const line = cleanPolyline(points);
   if (line.length < 2 || width <= 0) return;
@@ -372,8 +417,14 @@ export function pushFlatRibbonTo(
   // constant negative metadata key; green/blue are affine chainage and lateral
   // physical metres. No continuous vertex tint is applied to these vertices:
   // the color channels are ownership coordinates, not albedo modulation.
-  const centralPaverLattice = !newCabellBluestoneMetadata && hex === CENTRAL_UNIT_PAVER_FIELD_KEY ? brickPaverLatticeForWidth(width) : null;
-  const centralPaverRed = centralPaverLattice ? encodeCentralUnitPaverMetadataRed(centralPaverLattice) : null;
+  const centralPaverFieldKey = hex === CENTRAL_UNIT_PAVER_FIELD_KEY || hex === CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY;
+  const centralPaverLattice = !newCabellBluestoneMetadata
+    ? centralUnitPaverMetadata?.lattice ?? (centralPaverFieldKey ? brickPaverLatticeForWidth(width) : null)
+    : null;
+  const centralPaverHerringboneSubtype = centralUnitPaverMetadata?.herringboneSubtype ?? hex === CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY;
+  const centralPaverRed = centralPaverLattice && (centralPaverFieldKey || centralUnitPaverMetadata)
+    ? encodeCentralUnitPaverMetadataRed(centralPaverLattice, centralPaverHerringboneSubtype)
+    : null;
   let centralPaverLeft: VertexColor[] | null = null;
   let centralPaverRight: VertexColor[] | null = null;
   if (centralPaverLattice && centralPaverRed !== null) {
@@ -381,8 +432,19 @@ export function pushFlatRibbonTo(
     for (let i = 0; i < line.length - 1; i += 1) {
       chainage.push(chainage[i]! + Math.hypot(line[i + 1]![0] - line[i]![0], line[i + 1]![1] - line[i]![1]));
     }
-    centralPaverLeft = chainage.map((station) => [centralPaverRed, station, half + centralPaverLattice.fieldHalf]);
-    centralPaverRight = chainage.map((station) => [centralPaverRed, station, -half + centralPaverLattice.fieldHalf]);
+    if (centralUnitPaverMetadata?.coordinateAt) {
+      centralPaverLeft = vertices.map((vertex) => {
+        const [station, lateral] = centralUnitPaverMetadata.coordinateAt!(vertex.leftX, vertex.leftZ);
+        return [centralPaverRed, station, lateral];
+      });
+      centralPaverRight = vertices.map((vertex) => {
+        const [station, lateral] = centralUnitPaverMetadata.coordinateAt!(vertex.rightX, vertex.rightZ);
+        return [centralPaverRed, station, lateral];
+      });
+    } else {
+      centralPaverLeft = chainage.map((station) => [centralPaverRed, station, half + centralPaverLattice.fieldHalf]);
+      centralPaverRight = chainage.map((station) => [centralPaverRed, station, -half + centralPaverLattice.fieldHalf]);
+    }
   }
   if (newCabellBluestoneMetadata) {
     centralPaverLeft = vertices.map((vertex) => newCabellBluestoneVertexColor(vertex.leftX, vertex.leftZ));

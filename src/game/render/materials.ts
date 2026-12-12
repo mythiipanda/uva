@@ -679,6 +679,63 @@ export function commerceCourtHerringboneSample(x: number, z: number): CommerceCo
   };
 }
 
+export interface CentralUnitPaverHerringboneSample {
+  vertical: boolean;
+  unitU: number;
+  unitV: number;
+  localU: number;
+  localV: number;
+  scaleU: number;
+  scaleV: number;
+  originCellU: number;
+  originCellV: number;
+}
+
+/**
+ * Deterministic TypeScript twin of the exact-owner central pilot herringbone
+ * ownership arithmetic. Coordinates are path-local metres with chainage x and
+ * field-centred lateral y, then rotated into a square lattice whose axes lie
+ * at +/-45 degrees to the path. The existing runtime brick length is exactly
+ * twice the inherited row width; the length itself remains runtime construction
+ * inference, not measured evidence. Each rectangular unit is a 1x2 domino on
+ * that rotated lattice. Residue m = mod(cellU - cellV, 4) assigns adjacent
+ * cell pairs either to a v-long ("vertical") or u-long ("horizontal") domino,
+ * producing alternating perpendicular units and T-junction chevrons rather
+ * than diagonal stripes. Subtype gating is external exact metadata: this math
+ * is never activated by width or lattice coincidence.
+ */
+export function centralUnitPaverHerringboneSample(
+  chainageMeters: number,
+  centeredLateralMeters: number,
+  brickLengthMeters: number,
+): CentralUnitPaverHerringboneSample {
+  const inverseSqrt2 = Math.SQRT1_2;
+  const u = (chainageMeters + centeredLateralMeters) * inverseSqrt2;
+  const v = (centeredLateralMeters - chainageMeters) * inverseSqrt2;
+  const thickness = brickLengthMeters * 0.5;
+  const cellU = Math.floor(u / thickness);
+  const cellV = Math.floor(v / thickness);
+  const residue = positiveModulo(cellU - cellV, 4);
+  const vertical = residue < 2;
+  const originCellU = vertical ? cellU : residue === 2 ? cellU : cellU - 1;
+  const originCellV = vertical ? (residue === 1 ? cellV : cellV - 1) : cellV;
+  const scaleU = vertical ? thickness : brickLengthMeters;
+  const scaleV = vertical ? brickLengthMeters : thickness;
+  const unitU = originCellU * thickness;
+  const unitV = originCellV * thickness;
+  return {
+    vertical,
+    unitU,
+    unitV,
+    localU: u - unitU,
+    localV: v - unitV,
+    scaleU,
+    scaleV,
+    originCellU,
+    originCellV,
+  };
+}
+
 const TWO_TONE_LAMBERT_PARS = /* glsl */ `
 float uvaHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1244,6 +1301,7 @@ float uvaCentralPaverRowCount = 0.0;
 float uvaCentralPaverRowWidth = 0.0;
 float uvaCentralPaverBrickLength = 0.0;
 float uvaCentralPaverFieldHalf = 0.0;
+float uvaCentralPaverHerringboneSubtype = 0.0;
 // Curved-course bluestone and concealed bench-light ownership are decoded in
 // the shared mode-independent lighting input above. Full detail consumes the
 // same interpolated chainage/lateral coordinates for procedural mineral joints;
@@ -1256,9 +1314,12 @@ float uvaCentralPaverFieldHalf = 0.0;
 if (uvaInputColor.r < -10000.0 && uvaCurvedBluestoneLane < 0.5 && uvaBenchLightRole < 0.5) {
   float uvaCentralPaverPacked = floor(-uvaInputColor.r + 0.5) - 12288.0;
   uvaCentralPaverRowCount = floor(uvaCentralPaverPacked / 16384.0);
-  float uvaCentralPaverBrickUnits = uvaCentralPaverPacked - uvaCentralPaverRowCount * 16384.0;
-  if (uvaCentralPaverRowCount >= 3.5 && uvaCentralPaverRowCount <= 6.5 && uvaCentralPaverBrickUnits > 1000.0) {
+  float uvaCentralPaverBrickUnitsPacked = uvaCentralPaverPacked - uvaCentralPaverRowCount * 16384.0;
+  float uvaCentralPaverPackedSubtype = floor(uvaCentralPaverBrickUnitsPacked / 8192.0);
+  float uvaCentralPaverBrickUnits = uvaCentralPaverBrickUnitsPacked - uvaCentralPaverPackedSubtype * 8192.0;
+  if (uvaCentralPaverRowCount >= 3.5 && uvaCentralPaverRowCount <= 6.5 && uvaCentralPaverBrickUnits > 1000.0 && uvaCentralPaverBrickUnits < 8192.0 && uvaCentralPaverPackedSubtype < 1.5) {
     uvaCentralPaverLane = 1.0;
+    uvaCentralPaverHerringboneSubtype = uvaCentralPaverPackedSubtype;
     uvaCentralPaverBrickLength = uvaCentralPaverBrickUnits / 10000.0;
     uvaCentralPaverRowWidth = uvaCentralPaverBrickLength * 0.5;
     uvaCentralPaverFieldHalf = uvaCentralPaverRowWidth * uvaCentralPaverRowCount * 0.5;
@@ -2048,27 +2109,95 @@ if (uvaSurfaceDetail > 0.001) {
   }
 
   if (uvaCentralPaverLane > 0.5) {
-    // Decode the same running-bond lattice emitted by pushBrickPaverConstructionTo:
-    // rows are owned across lateral metres and alternate rows offset their station
-    // cells by half a brick. This is not a second mortar lattice; no joint lines
-    // are drawn here. Only deterministic integer cell ownership is decoded, while
-    // the existing narrow geometric ribbons remain the boundary owner. Exact
-    // open-Lawn bond dimensions remain inferred runtime construction, not measured
-    // historic evidence.
-    float uvaCentralPaverRowCoordinate = uvaCentralPaverPath.y / max(uvaCentralPaverRowWidth, 0.0001);
-    float uvaCentralPaverRowIndex = clamp(floor(uvaCentralPaverRowCoordinate), 0.0, uvaCentralPaverRowCount - 1.0);
-    float uvaCentralPaverStagger = mod(uvaCentralPaverRowIndex + 1000.0, 2.0) * uvaCentralPaverBrickLength * 0.5;
-    float uvaCentralPaverUnitCoordinate = (uvaCentralPaverPath.x + uvaCentralPaverStagger) / max(uvaCentralPaverBrickLength, 0.0001);
-    float uvaCentralPaverUnitIndex = floor(uvaCentralPaverUnitCoordinate);
-    vec2 uvaCentralPaverUnitLocal = vec2(fract(uvaCentralPaverUnitCoordinate), fract(uvaCentralPaverRowCoordinate));
-    vec2 uvaCentralPaverCell = vec2(uvaCentralPaverUnitIndex, uvaCentralPaverRowIndex);
-    float uvaCentralPaverToneSeed = uvaHash12(uvaCentralPaverCell * 1.618034 + vec2(6.7, 12.1));
-    float uvaCentralPaverWarmthSeed = uvaHash12(uvaCentralPaverCell.yx * 2.317 + vec2(17.3, 4.6));
+    // Subtype zero is exactly the legacy running-bond lattice emitted by
+    // pushBrickPaverConstructionTo: rows are owned across lateral metres and
+    // alternate rows offset their station cells by half a brick. In subtype
+    // zero this is not a second mortar lattice; the existing narrow geometric
+    // ribbons remain the boundary owner there. Subtype one is
+    // the exact-owner R1PATHPILOT1 herringbone correction. Both interpretations
+    // preserve the inherited 2:1 runtime construction dimensions; those
+    // dimensions remain inference, not measured evidence.
+    float uvaCentralPaverUnitIndex = 0.0;
+    float uvaCentralPaverRowIndex = 0.0;
+    vec2 uvaCentralPaverUnitLocal = vec2(0.0);
+    vec2 uvaCentralPaverCell = vec2(0.0);
+    float uvaCentralPaverJointCoverage = 0.0;
+    float uvaCentralPaverHerringboneVertical = 0.0;
     vec2 uvaCentralPaverPathDx = dFdx(uvaCentralPaverPath);
     vec2 uvaCentralPaverPathDy = dFdy(uvaCentralPaverPath);
     float uvaCentralPaverPathPitch = sqrt(max(length(uvaCentralPaverPathDx) * length(uvaCentralPaverPathDy), 0.0000001));
     float uvaCentralPaverUnitFade = (1.0 - smoothstep(0.09, 0.24, uvaCentralPaverPathPitch))
       * (1.0 - smoothstep(70.0, 165.0, uvaDetailDistance));
+    if (uvaCentralPaverHerringboneSubtype > 0.5) {
+      // Exact algebraic domino cover mirrored by centralUnitPaverHerringboneSample.
+      // The rotated square-lattice axes lie at +/-45 degrees to the path frame;
+      // each brick is a 1x2 domino, alternating u-long and v-long. Neighboring
+      // ends meet as T-junction chevrons rather than continuous diagonal stripes,
+      // running bond, basketweave, parquet squares, or noise.
+      vec2 uvaCentralPaverCenteredPath = vec2(uvaCentralPaverPath.x, uvaCentralPaverPath.y - uvaCentralPaverFieldHalf);
+      vec2 uvaCentralPaverRotated = vec2(
+        (uvaCentralPaverCenteredPath.x + uvaCentralPaverCenteredPath.y) * 0.70710678,
+        (uvaCentralPaverCenteredPath.y - uvaCentralPaverCenteredPath.x) * 0.70710678
+      );
+      float uvaCentralPaverThick = uvaCentralPaverBrickLength * 0.5;
+      float uvaCentralPaverCellU = floor(uvaCentralPaverRotated.x / max(uvaCentralPaverThick, 0.0001));
+      float uvaCentralPaverCellV = floor(uvaCentralPaverRotated.y / max(uvaCentralPaverThick, 0.0001));
+      float uvaCentralPaverResidue = mod(uvaCentralPaverCellU - uvaCentralPaverCellV, 4.0);
+      float uvaCentralPaverVertical = 1.0 - step(2.0, uvaCentralPaverResidue);
+      uvaCentralPaverHerringboneVertical = uvaCentralPaverVertical;
+      float uvaCentralPaverIsUpper = 1.0 - step(0.5, uvaCentralPaverResidue);
+      float uvaCentralPaverIsRight = step(2.5, uvaCentralPaverResidue);
+      float uvaCentralPaverOriginCellU = mix(uvaCentralPaverCellU - uvaCentralPaverIsRight, uvaCentralPaverCellU, uvaCentralPaverVertical);
+      float uvaCentralPaverOriginCellV = mix(uvaCentralPaverCellV, uvaCentralPaverCellV - uvaCentralPaverIsUpper, uvaCentralPaverVertical);
+      float uvaCentralPaverUnitU = uvaCentralPaverOriginCellU * uvaCentralPaverThick;
+      float uvaCentralPaverUnitV = uvaCentralPaverOriginCellV * uvaCentralPaverThick;
+      float uvaCentralPaverScaleU = mix(uvaCentralPaverThick * 2.0, uvaCentralPaverThick, uvaCentralPaverVertical);
+      float uvaCentralPaverScaleV = mix(uvaCentralPaverThick, uvaCentralPaverThick * 2.0, uvaCentralPaverVertical);
+      float uvaCentralPaverLocalU = uvaCentralPaverRotated.x - uvaCentralPaverUnitU;
+      float uvaCentralPaverLocalV = uvaCentralPaverRotated.y - uvaCentralPaverUnitV;
+      uvaCentralPaverUnitIndex = uvaCentralPaverOriginCellU;
+      uvaCentralPaverRowIndex = uvaCentralPaverOriginCellV;
+      // Donor cells are landscape 2:1 brick interiors. Horizontal dominoes use
+      // them directly. Vertical dominoes use the proper +90-degree rotation
+      // (v,1-u), not a transpose/reflection: donor +x follows physical +v and
+      // donor +y follows physical -u, preserving handedness while reusing the
+      // same packed atlas without another texture or variant image.
+      uvaCentralPaverUnitLocal = mix(
+        vec2(uvaCentralPaverLocalU / max(uvaCentralPaverScaleU, 0.0001), uvaCentralPaverLocalV / max(uvaCentralPaverScaleV, 0.0001)),
+        vec2(uvaCentralPaverLocalV / max(uvaCentralPaverScaleV, 0.0001), 1.0 - uvaCentralPaverLocalU / max(uvaCentralPaverScaleU, 0.0001)),
+        uvaCentralPaverVertical
+      );
+      uvaCentralPaverCell = vec2(
+        uvaCentralPaverOriginCellU + uvaCentralPaverVertical * 19.0,
+        uvaCentralPaverOriginCellV - uvaCentralPaverVertical * 7.0
+      );
+      // UVA's institutional brick-paving standard corroborates narrow 1/8-inch
+      // butt joints, but that dimension is not claimed as an exact-way as-built
+      // measurement. The shader uses it only as a bounded mineral-joint visual
+      // calibration; edge T-junction ownership remains the algebraic evidence
+      // correction. Pixel-box integration keeps close joints legible while
+      // compressing them away before they shimmer at glancing angles.
+      float uvaCentralPaverJointHalfWidth = 0.0016;
+      float uvaCentralPaverEdgeU = min(uvaCentralPaverLocalU, uvaCentralPaverScaleU - uvaCentralPaverLocalU);
+      float uvaCentralPaverEdgeV = min(uvaCentralPaverLocalV, uvaCentralPaverScaleV - uvaCentralPaverLocalV);
+      float uvaCentralPaverPitchU = max(fwidth(uvaCentralPaverRotated.x), 0.0001);
+      float uvaCentralPaverPitchV = max(fwidth(uvaCentralPaverRotated.y), 0.0001);
+      float uvaCentralPaverSeamU = uvaPixelBoxCoverage(uvaCentralPaverEdgeU, uvaCentralPaverJointHalfWidth, uvaCentralPaverPitchU);
+      float uvaCentralPaverSeamV = uvaPixelBoxCoverage(uvaCentralPaverEdgeV, uvaCentralPaverJointHalfWidth, uvaCentralPaverPitchV);
+      float uvaCentralPaverJointFade = (1.0 - smoothstep(0.014, 0.048, uvaCentralPaverPathPitch))
+        * (1.0 - smoothstep(32.0, 90.0, uvaDetailDistance));
+      uvaCentralPaverJointCoverage = clamp(max(uvaCentralPaverSeamU, uvaCentralPaverSeamV), 0.0, 1.0) * uvaCentralPaverJointFade;
+    } else {
+      float uvaCentralPaverRowCoordinate = uvaCentralPaverPath.y / max(uvaCentralPaverRowWidth, 0.0001);
+      uvaCentralPaverRowIndex = clamp(floor(uvaCentralPaverRowCoordinate), 0.0, uvaCentralPaverRowCount - 1.0);
+      float uvaCentralPaverStagger = mod(uvaCentralPaverRowIndex + 1000.0, 2.0) * uvaCentralPaverBrickLength * 0.5;
+      float uvaCentralPaverUnitCoordinate = (uvaCentralPaverPath.x + uvaCentralPaverStagger) / max(uvaCentralPaverBrickLength, 0.0001);
+      uvaCentralPaverUnitIndex = floor(uvaCentralPaverUnitCoordinate);
+      uvaCentralPaverUnitLocal = vec2(fract(uvaCentralPaverUnitCoordinate), fract(uvaCentralPaverRowCoordinate));
+      uvaCentralPaverCell = vec2(uvaCentralPaverUnitIndex, uvaCentralPaverRowIndex);
+    }
+    float uvaCentralPaverToneSeed = uvaHash12(uvaCentralPaverCell * 1.618034 + vec2(6.7, 12.1));
+    float uvaCentralPaverWarmthSeed = uvaHash12(uvaCentralPaverCell.yx * 2.317 + vec2(17.3, 4.6));
     // Keep deterministic unit identity, but halve the synthetic unit-level
     // luminance/warmth spread so broad red rectangles no longer overpower the
     // restrained interior mineral residual. Ownership and hash positions are
@@ -2109,6 +2238,10 @@ if (uvaSurfaceDetail > 0.001) {
       vec3 uvaCentralPaverPhotographicColor = uvaCentralPaverUnitColor * uvaCentralPaverModulation;
       uvaCentralPaverUnitColor = mix(uvaCentralPaverUnitColor, uvaCentralPaverPhotographicColor, uvaCentralPaverAtlasMask);
       vec3 uvaCentralPaverSampleNormal = uvaCentralPaverNormalAoSample.rgb * 2.0 - 1.0;
+      // The tangent frame below is rotated with the domino, so the donor normal
+      // components are consumed in their own texture tangent axes here rather
+      // than transposed. This preserves the same handed +90-degree orientation
+      // as the color donor coordinates for vertical units.
       uvaCentralPaverTangentNormal = normalize(vec3(uvaCentralPaverSampleNormal.xy * 0.22, max(uvaCentralPaverSampleNormal.z, 0.5)));
       uvaCentralPaverNormalWeight = uvaCentralPaverAtlasMask;
       // AO is indirect-only signed microocclusion, not a direct albedo stain;
@@ -2133,10 +2266,32 @@ if (uvaSurfaceDetail > 0.001) {
         uvaCentralPaverTangentWorld -= uvaCentralPaverGeometricWorldNormal * dot(uvaCentralPaverTangentWorld, uvaCentralPaverGeometricWorldNormal);
         uvaCentralPaverBitangentWorld -= uvaCentralPaverGeometricWorldNormal * dot(uvaCentralPaverBitangentWorld, uvaCentralPaverGeometricWorldNormal);
         if (dot(uvaCentralPaverTangentWorld, uvaCentralPaverTangentWorld) > 0.000001 && dot(uvaCentralPaverBitangentWorld, uvaCentralPaverBitangentWorld) > 0.000001) {
-          uvaCentralPaverWorldTangent = normalize(uvaCentralPaverTangentWorld);
-          uvaCentralPaverWorldBitangent = normalize(uvaCentralPaverBitangentWorld);
+          vec3 uvaCentralPaverChainageWorld = normalize(uvaCentralPaverTangentWorld);
+          vec3 uvaCentralPaverLateralWorld = normalize(uvaCentralPaverBitangentWorld);
+          uvaCentralPaverWorldTangent = uvaCentralPaverChainageWorld;
+          uvaCentralPaverWorldBitangent = uvaCentralPaverLateralWorld;
+          if (uvaCentralPaverHerringboneSubtype > 0.5) {
+            // In path-local coordinates the rotated domino axes are
+            // U=(chainage+lateral)/sqrt2 and V=(lateral-chainage)/sqrt2.
+            // Horizontal dominoes use donor axes (+U,+V). Vertical dominoes
+            // use the handed +90-degree donor axes (+V,-U), exactly matching
+            // the (v,1-u) color-donor rotation above.
+            vec3 uvaCentralPaverDominoU = normalize(uvaCentralPaverChainageWorld + uvaCentralPaverLateralWorld);
+            vec3 uvaCentralPaverDominoV = normalize(uvaCentralPaverLateralWorld - uvaCentralPaverChainageWorld);
+            uvaCentralPaverWorldTangent = mix(uvaCentralPaverDominoU, uvaCentralPaverDominoV, uvaCentralPaverHerringboneVertical);
+            uvaCentralPaverWorldBitangent = mix(uvaCentralPaverDominoV, -uvaCentralPaverDominoU, uvaCentralPaverHerringboneVertical);
+          }
         }
       }
+    }
+    if (uvaCentralPaverJointCoverage > 0.0001) {
+      // Narrow mineral/sand butt joints in the exact herringbone subtype. The
+      // color stays warm and shallow rather than black dashed paint; negative
+      // microrelief is bounded and only reinforces the already flush/recessed
+      // reading. Legacy running-bond subtype zero has exactly zero coverage.
+      vec3 uvaCentralHerringboneJointColor = vec3(0.31, 0.235, 0.165) * (0.94 + uvaCentralPaverToneSeed * 0.1 + uvaCentralPaverMicro * 0.3);
+      uvaCentralPaverUnitColor = mix(uvaCentralPaverUnitColor, uvaCentralHerringboneJointColor, uvaCentralPaverJointCoverage);
+      uvaCentralPaverMicroRelief -= uvaCentralPaverJointCoverage * 0.024;
     }
     uvaDetailColor = mix(uvaDetailColor, uvaCentralPaverUnitColor, uvaCentralPaverUnitFade);
     uvaCentralPaverMicroRelief += (uvaCentralPaverToneSeed - 0.5) * 0.013 * uvaCentralPaverUnitFade + uvaCentralPaverMicro * 0.3;
