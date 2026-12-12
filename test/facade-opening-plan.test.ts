@@ -11,6 +11,7 @@ import {
   facadeOpeningOwnershipRectanglesOverlap,
   planFacadeOpenings,
   pushBuildingArchitecture,
+  REPETITIVE_TERRACE_BAY_DEPTH_PILOT,
   type FacadeOpeningPlan,
 } from "../src/game/world/architecture-details";
 import {
@@ -121,6 +122,51 @@ describe("facade opening ownership census", () => {
           expect(Math.abs(baySteps - Math.round(baySteps))).toBeLessThan(1e-5);
         }
       }
+    }
+  });
+
+
+  it("converts the bounded Hotels E/F repetitive sash census into exact deep openings", () => {
+    for (const id of REPETITIVE_TERRACE_BAY_DEPTH_PILOT.buildingIds) {
+      const { plan } = productionOpeningPlan(id);
+      if (!plan.selectiveDepth) throw new Error(`missing selective depth for ${id}`);
+      const frontEdge = plan.edges.find((edge) => edge.edgeIndex === plan.selectiveDepth!.edgeIndex);
+      if (!frontEdge) throw new Error(`missing front edge census for ${id}`);
+      const plannedPilot = plan.selectiveDepth.openings.filter((opening) => opening.kind === "punched");
+      const deepPunched = frontEdge.openings.filter((opening) =>
+        opening.representation === "deep-geometric" && opening.casingKind === "punched"
+      );
+      expect(plannedPilot.length).toBe(7);
+      expect(deepPunched.length).toBe(7);
+      expect(plannedPilot.every((opening) => opening.repetitiveBayDepthPilot === REPETITIVE_TERRACE_BAY_DEPTH_PILOT.id)).toBe(true);
+      expect(frontEdge.openings.some((opening) => opening.representation === "applied-geometric")).toBe(false);
+      const entranceOwnedOmission = frontEdge.openings.filter((opening) => opening.representation === "omitted" && opening.casingKind === "punched");
+      expect(entranceOwnedOmission.length).toBe(1);
+      expect(entranceOwnedOmission[0]?.floor).toBe(0);
+
+      // Exact rhythm reconciliation: every deep sash remains on the manual
+      // Hotels A-F 2.90 m floor / 2.45 m bay lattice and keeps the in-repo
+      // 0.78 x 1.34 m sash dimensions. Four evidence-backed bays produce
+      // four upper sash plus three lower sash because the entrance owns one
+      // ground-floor bay; no extra repetitive column is invented.
+      for (const opening of deepPunched) {
+        expect(opening.widthMeters).toBeCloseTo(0.78, 8);
+        expect(opening.heightMeters).toBeCloseTo(1.34, 8);
+        const floorSteps = (opening.centerYMeters - 1.76) / 2.9;
+        expect(Math.abs(floorSteps - Math.round(floorSteps))).toBeLessThan(1e-5);
+        const baySteps = (opening.alongMeters + frontEdge.xPhase) / 2.45;
+        expect(Math.abs(baySteps - Math.round(baySteps))).toBeLessThan(1e-5);
+      }
+      expect(new Set(deepPunched.map((opening) => opening.centerYMeters))).toEqual(new Set([1.76, 4.66]));
+      expect(plan.selectiveDepth.addedTriangles).toBe(168);
+    }
+  });
+
+  it("does not extrapolate the Hotels E/F pilot into low terrace-range hotels or unrelated punched fabric", () => {
+    for (const id of ["w44528211", "w44528561", "w44528636", "w44528358", "w1290085119"]) {
+      const { plan } = productionOpeningPlan(id);
+      const openings = plan.selectiveDepth?.openings ?? [];
+      expect(openings.some((opening) => opening.repetitiveBayDepthPilot === REPETITIVE_TERRACE_BAY_DEPTH_PILOT.id)).toBe(false);
     }
   });
 

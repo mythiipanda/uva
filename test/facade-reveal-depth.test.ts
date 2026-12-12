@@ -21,16 +21,19 @@ const REVEAL_SCALAR_COUNT = REVEAL_TRIANGLES * 9;
 
 // Golden geometry/resource hashes measured from the exact base commit
 // b4ae523e08c24a929d62a76be510c91edcd8425d with the same target opening and
-// emitter inputs. The lane is permitted to change reveal color values only.
+// emitter inputs, then intentionally updated only for the R3 Hotels E/F pilot:
+// the first punched opening is now the exact census-registered bay-zero sash
+// rather than the former +160 mm unreconciled exemplar. Entrance hashes remain
+// unchanged as an emitter-stability control.
 const GOLDEN = {
   punched: {
-    revealPositions: "55f931873f06872dd64654ec9c7cc79042fdcdcce03d2dfec579b06281db5d2a",
+    revealPositions: "b2702e34ae7e190d7803b73527b18df63bd072bd09a3102a939b0bf6cdd6e4e3",
     revealNormals: "a54d61073d570d3990fb6a4a2b295ed735c80e3ae15d94cf427af0fb591454d2",
     flatRevealColors: "5a452a6f602e31ae736b7235b0c939e769576c995395a92200757797b18244b5",
-    fullPositions: "5fcdfd3e37ec9c70cb3f376cf705cca8c765dce08b4c47135290fa9600b3a682",
+    fullPositions: "13ae4f2f6d8b52c91618ebc586e475f727b3a3ce3277604cafc151003f29651b",
     fullNormals: "f25fd6e496548fc8fc317495165614610117025a21feb0529a0b53ce37465aa7",
     solidTailColors: "f2a563ca4dda096a94ab5792e9ae1ea1b066924debbcc5768257d282612d7ab7",
-    glazingColors: "22f563afbf1ae402c9a6ff46372bd9c588d04277846e14918c78aa62de31c67c",
+    glazingColors: "63c797af9f4de720105fc34723f44f2786bee9c090f5dbb3c832999d8988f0f9",
   },
   entrance: {
     revealPositions: "8d9d2f2ee50bc1ab91aa4c3bb46bee1aaab09070711827de0b9c95f0283c7d3b",
@@ -157,7 +160,7 @@ function summarizeRevealQuad(
 }
 
 describe("selective-depth facade reveal gradients", () => {
-  it("keeps punched and entrance geometry, normals, counts, frame colors, and glass colors exactly unchanged", () => {
+  it("locks exact census-registered punched and unchanged entrance emitter geometry", () => {
     for (const kind of ["punched", "entrance"] as const) {
       const { solid, glazing } = emitTargetOpening(kind);
       const golden = GOLDEN[kind];
