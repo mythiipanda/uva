@@ -103,7 +103,7 @@ export const MEASURED_CANOPY_PILOT_PROVENANCE = {
     "pilotCellCount": 6,
     "preExistingOsmCellCount": 4,
     "newCellCount": 2,
-    "loadedMeshObjectDelta": 12
+    "loadedMeshObjectDelta": 18
   }
 } as const;
 

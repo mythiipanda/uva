@@ -10,7 +10,8 @@ const FACADE_DEPTH_BASELINE_MESH_OBJECTS = 2_147;
 const ALL_GROUNDS_COHORT_MESH_ALLOWANCE = 24;
 const CUSTOM_LANDMARK_MESH_ALLOWANCE = 22;
 // MC1 adds exactly three measured academic-court buildings. Each remains a separate evidence-carrying landmark group and uses the minimum two material meshes (masonry body + glazing). Fixed-view renderer proof shows triangles fall by 2,422 while visible draw calls rise only four per view, so these six objects are explicit evidence-backed cost rather than uncontrolled batching regression. GD adds two minimum-material Gooch/Dillard meshes while replacing measured ordinary extrusions; net non-ground object growth is one.
-const TREE_SCAFFOLD_MESH_ALLOWANCE = 30;
+// R1WINTERLOD1 adds exactly three shared winter LOD instanced meshes per thirty production tree cells (90 total) even though only the active seasonal tier renders; object-count budget counts nodes, while renderer draw calls remain proved view-specific.
+const TREE_SCAFFOLD_MESH_ALLOWANCE = 120;
 // C1 replaces coplanar colonnade joint geometry with one bounded herringbone
 // floor mesh; total Lawn triangles remain unchanged, but renderer object count
 // increases by exactly one.

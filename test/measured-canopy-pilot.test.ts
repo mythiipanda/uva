@@ -133,7 +133,7 @@ describe("measured canopy visual integration pilot", () => {
       pilotCellCount: 6,
       preExistingOsmCellCount: 4,
       newCellCount: 2,
-      loadedMeshObjectDelta: 12,
+      loadedMeshObjectDelta: 18,
     });
 
     const ids = new Set<string>();
@@ -247,12 +247,12 @@ describe("measured canopy visual integration pilot", () => {
     expect(totalInstances(on.group, "tree-trunks-") - totalInstances(off.group, "tree-trunks-")).toBe(24);
     expect(totalInstances(on.group, "tree-canopies-") - totalInstances(off.group, "tree-canopies-")).toBe(24);
     expect(totalInstances(on.group, "tree-far-canopies-") - totalInstances(off.group, "tree-far-canopies-")).toBe(24);
-    expect(instancedMeshes(on.group, "tree-")).toHaveLength(instancedMeshes(off.group, "tree-").length + 12);
+    expect(instancedMeshes(on.group, "tree-")).toHaveLength(instancedMeshes(off.group, "tree-").length + 18);
 
     const offMeshNames = new Set(instancedMeshes(off.group, "tree-").map((mesh) => mesh.name));
     const onMeshNames = new Set(instancedMeshes(on.group, "tree-").map((mesh) => mesh.name));
     for (const name of offMeshNames) expect(onMeshNames.has(name)).toBe(true);
-    expect([...onMeshNames].filter((name) => !offMeshNames.has(name))).toHaveLength(12);
+    expect([...onMeshNames].filter((name) => !offMeshNames.has(name))).toHaveLength(18);
 
     const positions = instancePositions(on.group, "tree-trunks-");
     for (const entry of MEASURED_CANOPY_PILOT_EVIDENCE) {
@@ -273,7 +273,7 @@ describe("measured canopy visual integration pilot", () => {
       console.info(
         `measured-canopy-cost ${JSON.stringify({ areaId: viewpoint.areaId, viewpoint: { x: viewpoint.x, z: viewpoint.z }, visibleDelta: measured.visible, loadedDelta: measured.loaded })}`,
       );
-      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 12, meshObjects: 12, triangles: 3264 });
+      expect(measured.loaded, `${viewpoint.areaId} loaded cost`).toEqual({ objects: 18, meshObjects: 18, triangles: 3264 });
       expect(measured.visible, `${viewpoint.areaId} visible cost`).toEqual({
         objects: viewpoint.visibleObjects,
         meshObjects: viewpoint.visibleMeshObjects,

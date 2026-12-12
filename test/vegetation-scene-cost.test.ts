@@ -73,7 +73,7 @@ function categoryFor(object: THREE.Object3D): string {
     if (object.name.startsWith("tree-canopies-")) return "vegetationDetailedCanopies";
     if (object.name.startsWith("tree-far-canopies-")) return "vegetationFarCanopies";
     if (object.name.startsWith("tree-trunks-")) return "vegetationTreeTrunks";
-    if (object.name.startsWith("tree-branch-scaffolds-")) return "vegetationScaffolds";
+    if (object.name.startsWith("tree-branch-scaffolds-") || object.name.startsWith("tree-winter-")) return "vegetationScaffolds";
     if (object.name.includes("ground-cover")) return "vegetationGroundCover";
     if (object.name.includes("ohill-woodland")) return "vegetationWoodland";
     return "vegetationOther";
@@ -143,7 +143,7 @@ function collectVisibleCost(root: THREE.Object3D): {
       } else if (object.name.startsWith("tree-far-canopies-") || object.name.startsWith("ohill-woodland-interior-canopies-")) {
         add(farCanopies, object);
         add(vegetationFamilies.farCanopies!, object);
-      } else if (object.name.startsWith("tree-branch-scaffolds-")) {
+      } else if (object.name.startsWith("tree-branch-scaffolds-") || object.name.startsWith("tree-winter-")) {
         add(vegetationFamilies.scaffolds!, object);
       } else if (inVegetation && object.name.includes("ground-cover")) {
         add(vegetationFamilies.groundCover!, object);
@@ -218,4 +218,51 @@ describe("vegetation scene cost", () => {
     expect(report.visible.woodland.logicalInstanceTriangles).toBeLessThanOrEqual(WOODLAND_LOGICAL_INSTANCE_TRIANGLE_STRUCTURAL_BUDGET);
     renderer.dispose();
   }, 30_000);
+
+  it("keeps winter wood distance-tiered rather than paying full detail on the production tree census", () => {
+    const world = JSON.parse(readFileSync("public/data/world.json", "utf8")) as WorldSnapshot;
+    const renderer = createWorldRenderer(world, { quality: "high", season: "winter", shadows: false });
+    renderer.update(0, "high", "winter", { cameraX: -66.71, cameraZ: 88.93, resolutionScale: 1 });
+    const winterCost = collectVisibleCost(renderer.group);
+    const scaffolds = winterCost.vegetationFamilies.scaffolds!;
+    let nearInstances = 0;
+    let midInstances = 0;
+    let farInstances = 0;
+    let winterMeshNodes = 0;
+    renderer.group.traverse((object) => {
+      if (!(object instanceof THREE.InstancedMesh) || !object.visible) return;
+      if (object.name.startsWith("tree-winter-near-structural-")) {
+        nearInstances += object.count;
+        winterMeshNodes += 1;
+      } else if (object.name.startsWith("tree-winter-near-twig-")) {
+        winterMeshNodes += 1;
+      } else if (object.name.startsWith("tree-winter-mid-structural-")) {
+        midInstances += object.count;
+        winterMeshNodes += 1;
+      } else if (object.name.startsWith("tree-branch-scaffolds-")) {
+        farInstances += object.count;
+      }
+    });
+    const report = {
+      nearInstances,
+      midInstances,
+      farInstances,
+      winterMeshNodes,
+      visibleLogicalMeshNodes: winterCost.visible.vegetation.logicalMeshNodes,
+      scaffoldLogicalInstanceTriangles: scaffolds.logicalInstanceTriangles,
+      scaffoldInstances: scaffolds.instances,
+    };
+    console.info(`vegetation-winter-lod-scene-cost ${JSON.stringify(report)}`);
+    expect(nearInstances).toBeGreaterThan(0);
+    expect(nearInstances).toBeLessThanOrEqual(24);
+    expect(midInstances).toBeGreaterThan(0);
+    expect(midInstances).toBeLessThanOrEqual(150);
+    expect(farInstances).toBeGreaterThan(500);
+    // The logical census includes frustum-visible parent cells, not only the
+    // individually centered trees. Keeping the entire replacement below this
+    // bound leaves ample room inside the stricter browser-rendered +75k cap.
+    expect(scaffolds.logicalInstanceTriangles).toBeLessThanOrEqual(62000);
+    renderer.dispose();
+  }, 30_000);
+
 });

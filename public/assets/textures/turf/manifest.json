@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "name": "ambientcg-grass001-turf-microresidual-atlas-v1",
+  "license": "CC0 1.0 Universal (ambientCG); no attribution required",
+  "licenseUrl": "https://ambientcg.com/about/license/",
+  "assetPage": "https://ambientcg.com/view?id=Grass001",
+  "downloadUrl": "https://ambientcg.com/get?file=Grass001_1K-JPG.zip",
+  "donorSelection": {
+    "selected": "Grass001",
+    "reason": "Visual inspection of Grass001/003/004/005/008 chose Grass001 as the best physically dimensioned dense short-lawn donor: Grass004 reads too long/unmown at fiber scale, while Grass005 is visually cleaner but exposes no authored physical dimensions and therefore cannot satisfy exact-scale use. Grass001 still contains occasional broadleaf donor detail, so the runtime uses only restrained mean-removed residual rather than donor albedo.",
+    "inspectedCandidates": [
+      "Grass001",
+      "Grass003",
+      "Grass004",
+      "Grass005",
+      "Grass008"
+    ]
+  },
+  "physicalTileDimensionsMeters": [
+    1.4,
+    1.4
+  ],
+  "physicalSizeSource": "ambientCG API dimensionX/dimensionY = 140 cm for Grass001",
+  "input": {
+    "zipSha256": "902f447a64171c8099589642d5bf2d1d6e52c40e94d957eb78eae722084b0cfb",
+    "zipBytes": 10710313,
+    "colorMember": "Grass001_1K-JPG_Color.jpg",
+    "colorMemberMd5": "0bd7d54e229b5dd6d79a290ee5688358",
+    "colorMemberBytes": 1764300
+  },
+  "transformations": [
+    "decode donor sRGB color JPEG at 1024x1024",
+    "low-pass Lanczos resize to 512x512; output texel pitch 2.734375 mm at the authored 1.4 m tile",
+    "convert sRGB to linear luminance; wrap-mode Gaussian micro band sigma 3.0 texels",
+    "wrap-mode Gaussian meso band sigma 12.0 texels",
+    "wrap-mode Gaussian broad-meso band sigma 36.0 texels",
+    "subtract exact DC from every residual channel",
+    "encode signed physical ratio residuals around 0.5 with bounded clipping",
+    "pack R=micro luminance residual, G=meso luminance residual, B=broad-meso luminance residual, A=green chroma residual",
+    "write lossy WebP quality 80 method 6 with exact alpha"
+  ],
+  "channelEncoding": {
+    "r": "micro luminance ratio residual divided by +/-0.55",
+    "g": "meso luminance ratio residual divided by +/-0.18",
+    "b": "broad-meso luminance ratio residual divided by +/-0.14",
+    "a": "green-minus-red/blue chroma residual divided by +/-0.055"
+  },
+  "colorGrading": {
+    "meanAlbedoPreserved": true,
+    "donorMeanRemoved": true,
+    "micro": {
+      "range": 0.55,
+      "inputMean": 0.0,
+      "inputStd": 0.24661569,
+      "inputP01": -0.55797189,
+      "inputP99": 0.61567861,
+      "clipShare": 0.02756119,
+      "encodedMean": 0.49863994
+    },
+    "chroma": {
+      "range": 0.055,
+      "inputMean": -0.0,
+      "inputStd": 0.0211745,
+      "inputP01": -0.04213844,
+      "inputP99": 0.05954696,
+      "clipShare": 0.01488495,
+      "encodedMean": 0.49849105
+    },
+    "meso": {
+      "range": 0.18,
+      "inputMean": 0.0,
+      "inputStd": 0.062105,
+      "inputP01": -0.14888676,
+      "inputP99": 0.14495058,
+      "clipShare": 0.00556946,
+      "encodedMean": 0.50048399
+    },
+    "broadMeso": {
+      "range": 0.14,
+      "inputMean": 0.0,
+      "inputStd": 0.0214483,
+      "inputP01": -0.05451079,
+      "inputP99": 0.04751638,
+      "clipShare": 0.0,
+      "encodedMean": 0.5
+    }
+  },
+  "runtimeUse": {
+    "maximumTextureReadsPerFragment": 2,
+    "shaderCostPerActiveFragment": "at most 2 mipmapped texture reads, 2 affine rotated/offset UV transforms, 1 low-frequency value-noise blend evaluation, explicit footprint LOD bias, residual decode, and multiplicative color/relief modulation; zero added draw calls triangles lights geometry or steady-state programs",
+    "antiRepetition": "two same-scale rotated/offset samples blended by nonrepeating low-frequency world-space noise; no mirror tiles and no axis-aligned lattice pairing",
+    "ownership": "measured Lawn corridor in the visible instanced turf color cascade only; off-Lawn vegetation, brick/mineral/soil, shrub, and global materials.solid remain inactive"
+  },
+  "atlas": {
+    "file": "grass001-microresidual-atlas.webp",
+    "width": 512,
+    "height": 512,
+    "bytes": 353152,
+    "sha256": "b689ab0c13821948997fd5fdcdcf7d39a8873d343f91466dd55675dbb3ed9aed",
+    "estimatedGpuMemoryBytesIncludingMipmaps": 1398101,
+    "wrapEdgeMeanAbsEncodedChannelDifference": {
+      "x": 0.071791,
+      "y": 0.07331
+    },
+    "microChannelAutocorrelation": {
+      "verticalShift64": -4e-05,
+      "verticalShift128": 0.00345,
+      "verticalShift256": 0.27826
+    }
+  }
+}

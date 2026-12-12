@@ -5,6 +5,7 @@ import { preloadCentralPaverTexture } from "@/game/render/central-paver-texture"
 import { preloadCurvedBluestoneTexture } from "@/game/render/curved-bluestone-texture";
 import { preloadFacadeBrickTexture } from "@/game/render/facade-brick-texture";
 import { preloadLeafset027Texture } from "@/game/world/vegetation-leaf-photo-texture";
+import { preloadTurfMicrotexture } from "@/game/render/turf-microtexture";
 import { measuredCanopyPilotEnabled } from "@/game/world/measured-canopy-pilot-toggle";
 import { gradeTerrainForMeasuredStairs } from "@/game/world/steps";
 import { loadWorldData } from "@/lib/world-data";
@@ -78,6 +79,7 @@ export function createWorldRuntime(): WorldRuntime {
       const leafset027TextureReady = preloadLeafset027Texture();
       const centralPaverTextureReady = preloadCentralPaverTexture();
       const curvedBluestoneTextureReady = preloadCurvedBluestoneTexture();
+      const turfMicrotextureReady = preloadTurfMicrotexture();
       const renderPromise = createWorldRendererParallel(world, {
         scene: options.scene,
         shadows: true,
@@ -100,7 +102,7 @@ export function createWorldRuntime(): WorldRuntime {
       // readiness still means collision is complete, never proxied or partial.
       const collision = createCollisionSystem(world);
       const render = await renderPromise;
-      await Promise.all([facadeBrickTextureReady, leafset027TextureReady, centralPaverTextureReady, curvedBluestoneTextureReady]);
+      await Promise.all([facadeBrickTextureReady, leafset027TextureReady, centralPaverTextureReady, curvedBluestoneTextureReady, turfMicrotextureReady]);
       if (disposed) {
         render.dispose();
         collision.dispose();

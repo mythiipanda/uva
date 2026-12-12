@@ -163,6 +163,23 @@ export interface TreeRenderPlan {
   canopyLeanZ: number;
 }
 
+type WinterLodTier = 0 | 1 | 2;
+
+interface WinterTreeRecord {
+  ordinal: number;
+  x: number;
+  z: number;
+  lodCellKey: string;
+  matrix: Float32Array;
+  color: Float32Array;
+}
+
+interface WinterLodCounts {
+  near: number;
+  mid: number;
+  far: number;
+}
+
 interface TreeCell {
   x: number;
   z: number;
@@ -175,10 +192,29 @@ interface TreeCell {
   canopyIndexes: number[];
   trunks: THREE.InstancedMesh;
   branchScaffolds: THREE.InstancedMesh;
+  winterNearStructuralScaffolds: THREE.InstancedMesh;
+  winterNearTwigScaffolds: THREE.InstancedMesh;
+  winterMidStructuralScaffolds: THREE.InstancedMesh;
+  winterRecords: WinterTreeRecord[];
+  winterCounts: WinterLodCounts;
+  branchMatrixSnapshot: Float32Array;
+  branchColorSnapshot: Float32Array | null;
   canopies: Record<CanopyArchetype, THREE.InstancedMesh>;
   farCanopies: THREE.InstancedMesh;
   consolidatedCanopies: boolean;
   consolidatedCanopySlot: CanopyArchetype;
+}
+
+interface WinterLodCellMember {
+  cell: TreeCell;
+  record: WinterTreeRecord;
+}
+
+interface WinterLodCellState {
+  key: string;
+  members: WinterLodCellMember[];
+  tier: WinterLodTier | null;
+  distanceMeters: number;
 }
 
 function emptyCanopyCounts(): Record<CanopyArchetype, number> {
@@ -677,6 +713,317 @@ function buildBranchScaffoldGeometry(): THREE.BufferGeometry {
   return paintWoodGeometry(geometry, 4.45);
 }
 
+/** Deterministic winter LOD dimensions. The 32 m atomic cells are small
+ * enough that the close Lawn view puts only the immediate tree group in the
+ * near tier; measured production-tree counts put roughly one to two dozen
+ * trees inside 54 m and about one hundred inside 150 m at the acceptance
+ * poses. Twelve meters of hysteresis is wider than normal walking frame-to-frame
+ * error but narrow enough that a threshold crossing remains a real LOD saving. */
+export const WINTER_LOD_CELL_SIZE_METERS = 32;
+export const WINTER_LOD_NEAR_DISTANCE_METERS = 42;
+export const WINTER_LOD_MID_DISTANCE_METERS = 150;
+export const WINTER_LOD_HYSTERESIS_METERS = 12;
+
+export const WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES = [-5, 47, 101, 143, 188, 236, 287, 333] as const;
+
+interface WinterBranchSegmentSpec {
+  start: BranchVec3;
+  end: BranchVec3;
+  radiusStart: number;
+  radiusEnd: number;
+  radialSides: 3 | 4;
+  order: 1 | 2 | 3;
+  primaryIndex: number;
+  component: "structural" | "twig";
+  phase: number;
+}
+
+export interface WinterBranchSkeleton {
+  segments: WinterBranchSegmentSpec[];
+  terminalTips: BranchVec3[];
+  primaryAzimuthsDegrees: readonly number[];
+  maximumAzimuthGapDegrees: number;
+  branchingOrders: 3;
+}
+
+function branchAdd(a: BranchVec3, b: BranchVec3): BranchVec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+
+function branchScale(v: BranchVec3, scale: number): BranchVec3 {
+  return [v[0] * scale, v[1] * scale, v[2] * scale];
+}
+
+function winterPolar(radius: number, azimuthDegrees: number, y: number): BranchVec3 {
+  const azimuth = (azimuthDegrees * Math.PI) / 180;
+  return [Math.cos(azimuth) * radius, y, Math.sin(azimuth) * radius];
+}
+
+function winterRadial(azimuthDegrees: number): BranchVec3 {
+  const azimuth = (azimuthDegrees * Math.PI) / 180;
+  return [Math.cos(azimuth), 0, Math.sin(azimuth)];
+}
+
+function winterTangent(azimuthDegrees: number): BranchVec3 {
+  const azimuth = (azimuthDegrees * Math.PI) / 180;
+  return [-Math.sin(azimuth), 0, Math.cos(azimuth)];
+}
+
+function winterClampCrown(point: BranchVec3): BranchVec3 {
+  const horizontal = Math.hypot(point[0], point[2]);
+  const horizontalScale = horizontal > 1.46 ? 1.46 / horizontal : 1;
+  return [point[0] * horizontalScale, clamp(point[1], 0.72, 4.46), point[2] * horizontalScale];
+}
+
+function winterOffsetPoint(origin: BranchVec3, azimuthDegrees: number, outward: number, sideways: number, upward: number): BranchVec3 {
+  const radial = winterRadial(azimuthDegrees);
+  const tangent = winterTangent(azimuthDegrees);
+  return winterClampCrown([
+    origin[0] + radial[0] * outward + tangent[0] * sideways,
+    origin[1] + upward,
+    origin[2] + radial[2] * outward + tangent[2] * sideways,
+  ]);
+}
+
+function pushWinterSegment(
+  segments: WinterBranchSegmentSpec[],
+  start: BranchVec3,
+  end: BranchVec3,
+  radiusStart: number,
+  radiusEnd: number,
+  radialSides: 3 | 4,
+  order: 1 | 2 | 3,
+  primaryIndex: number,
+  component: "structural" | "twig",
+  phase: number,
+): void {
+  const length = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+  if (length < 0.015) return;
+  segments.push({ start, end, radiusStart, radiusEnd, radialSides, order, primaryIndex, component, phase });
+}
+
+/** The full winter hierarchy is a deterministic eight-primary, three-order
+ * broadleaf skeleton. Emergence azimuths are deliberately uneven but bounded
+ * (maximum gap 54 degrees), while every primary follows a three-piece curved
+ * path rather than a straight candelabra spoke. Four to six articulated
+ * secondaries fork from each primary in the near tier; each secondary
+ * terminates in two distal third-order twigs, yielding seventy-four connected
+ * terminal tips.
+ * The data is topology only: instancing supplies measured height/crown scale,
+ * yaw, lean, and deterministic mirroring. */
+export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): WinterBranchSkeleton {
+  const segments: WinterBranchSegmentSpec[] = [];
+  const terminalTips: BranchVec3[] = [];
+  const rootY = [0.92, 1.15, 0.98, 1.29, 1.07, 1.38, 1.21, 1.03];
+  const rootRadius = [0.1, 0.07, 0.12, 0.085, 0.11, 0.075, 0.095, 0.082];
+  const node1Radius = [0.34, 0.43, 0.38, 0.31, 0.46, 0.36, 0.41, 0.39];
+  const node1Rise = [0.72, 0.84, 0.66, 0.9, 0.76, 0.7, 0.82, 0.79];
+  const node1Drift = [7, -10, 13, -6, 11, -14, 5, -9];
+  const node2Radius = [0.82, 0.73, 0.93, 0.76, 0.88, 0.79, 0.85, 0.81];
+  const node2Y = [2.52, 2.72, 2.42, 2.86, 2.61, 2.78, 2.67, 2.56];
+  const node2Drift = [-8, 15, -12, 9, -16, 10, -7, 13];
+  const tipRadius = [1.34, 1.2, 1.47, 1.27, 1.42, 1.3, 1.5, 1.37];
+  const tipY = [3.92, 3.62, 4.22, 3.78, 4.08, 3.86, 4.31, 4.02];
+  const tipDrift = [10, -15, 7, -11, 14, -8, 12, -13];
+  const primaryWidths = [0.112, 0.102, 0.112, 0.096, 0.112, 0.106, 0.112, 0.109];
+
+  for (let primary = 0; primary < WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES.length; primary += 1) {
+    const azimuth = WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES[primary]!;
+    const root = winterPolar(rootRadius[primary]!, azimuth, rootY[primary]!);
+    const node1 = winterPolar(node1Radius[primary]!, azimuth + node1Drift[primary]!, rootY[primary]! + node1Rise[primary]!);
+    const node2 = winterPolar(node2Radius[primary]!, azimuth + node2Drift[primary]!, node2Y[primary]!);
+    const tip = winterPolar(tipRadius[primary]!, azimuth + tipDrift[primary]!, tipY[primary]!);
+    // Widths here are radial skeleton units, not ribbon full-widths. The
+    // measured pilot's horizontal instance scale is about 4.4, so this factor
+    // produces lower-primary physical diameters of roughly 0.12-0.18m rather
+    // than trunk-sized limbs; distal primary tips taper to roughly 0.03-0.04m.
+    const width = primaryWidths[primary]! * 0.18;
+    if (tier === "near") {
+      pushWinterSegment(segments, root, node1, width, width * 0.78, 4, 1, primary, "structural", primary * 0.37);
+      pushWinterSegment(segments, node1, node2, width * 0.78, width * 0.56, 4, 1, primary, "structural", primary * 0.37 + 0.19);
+      pushWinterSegment(segments, node2, tip, width * 0.56, width * 0.32, 3, 1, primary, "structural", primary * 0.37 + 0.31);
+    } else {
+      // Mid-tier wood preserves the curved lower scaffold silhouette and one
+      // connected fork per primary, but omits the outermost primary section,
+      // the second secondary, and all distal twigwood.
+      pushWinterSegment(segments, root, node2, width * 0.9, width * 0.42, 3, 1, primary, "structural", primary * 0.37);
+    }
+
+    const secondaryCount = tier === "near" ? 4 + (primary % 3 === 0 ? 1 : 0) + (primary % 4 === 0 ? 1 : 0) : (primary === 2 || primary === 6 ? 0 : 1);
+    for (let secondaryIndex = 0; secondaryIndex < secondaryCount; secondaryIndex += 1) {
+      const first = secondaryIndex === 0;
+      const attachT = first
+        ? 0.5 + (primary % 3) * 0.055
+        : clamp(0.24 + secondaryIndex * 0.15 + ((primary + secondaryIndex) % 3) * 0.025, 0.3, 0.88);
+      const attach = tier === "mid"
+        ? branchMix(root, node2, 0.52 + (primary % 3) * 0.06)
+        : first
+          ? branchMix(node1, node2, attachT)
+          : branchMix(node2, tip, attachT);
+      const sign = (primary + secondaryIndex) % 2 === 0 ? 1 : -1;
+      const forkAzimuth = azimuth + sign * (23 + ((primary * 7 + secondaryIndex * 11) % 19)) + (first ? -4 : secondaryIndex === 1 ? 9 : -13);
+      const outward = (0.38 + ((primary * 5 + secondaryIndex * 3) % 7) * 0.026 + (first ? 0.02 : 0.1)) * (secondaryIndex === 2 ? 0.86 : 0.95);
+      const sideways = sign * (0.11 + ((primary * 3 + secondaryIndex * 5) % 5) * 0.028) * 1.65 + (first ? 0.025 : secondaryIndex === 1 ? -0.035 : 0.045);
+      const upward = (0.31 + ((primary * 2 + secondaryIndex * 3) % 6) * 0.038) * (secondaryIndex === 2 ? 0.92 : 1.06);
+      const elbow = winterOffsetPoint(attach, forkAzimuth, outward * 0.46, sideways * 0.64, upward * (0.42 + (primary % 2) * 0.06));
+      const end = winterOffsetPoint(attach, forkAzimuth + sign * (5 + (primary % 4) * 2), outward, sideways, upward);
+      const baseWidth = width * (first ? 0.34 : 0.27);
+      if (tier === "near") {
+        pushWinterSegment(segments, attach, elbow, baseWidth, baseWidth * 0.63, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17);
+        pushWinterSegment(segments, elbow, end, baseWidth * 0.62, baseWidth * 0.34, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17 + 0.11);
+      } else {
+        pushWinterSegment(segments, attach, end, baseWidth * 0.9, baseWidth * 0.34, 3, 2, primary, "structural", primary * 0.53 + secondaryIndex * 0.17);
+      }
+
+      if (tier === "near") {
+        const continuation = branchNormalize(branchSubtract(end, elbow), winterRadial(forkAzimuth));
+        const radial = winterRadial(forkAzimuth);
+        const tangent = winterTangent(forkAzimuth);
+        for (let fork = 0; fork < 2; fork += 1) {
+          const forkSign = fork === 0 ? 1 : -1;
+          const length = 0.19 + ((primary * 3 + secondaryIndex * 5 + fork * 2) % 6) * 0.024;
+          const splay = forkSign * (0.045 + ((primary + fork * 3) % 4) * 0.012) + (secondaryIndex === 0 ? 0.012 : -0.014);
+          const lift = 0.045 + ((primary * 5 + fork) % 5) * 0.018;
+          const forkEnd = winterClampCrown([
+            end[0] + continuation[0] * length * 0.52 + radial[0] * length * 0.42 + tangent[0] * splay,
+            end[1] + continuation[1] * length * 0.35 + lift,
+            end[2] + continuation[2] * length * 0.52 + radial[2] * length * 0.42 + tangent[2] * splay,
+          ]);
+          pushWinterSegment(
+            segments,
+            end,
+            forkEnd,
+            0.0018 + (primary % 3) * 0.00025,
+            0.00075,
+            3,
+            3,
+            primary,
+            "twig",
+            primary * 0.29 + secondaryIndex * 0.13 + fork * 0.07,
+          );
+          terminalTips.push(forkEnd);
+        }
+      }
+    }
+  }
+
+  const sortedAzimuths = [...WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES].sort((a, b) => a - b);
+  let maximumAzimuthGapDegrees = 360 - sortedAzimuths[sortedAzimuths.length - 1]! + sortedAzimuths[0]!;
+  for (let i = 1; i < sortedAzimuths.length; i += 1) {
+    maximumAzimuthGapDegrees = Math.max(maximumAzimuthGapDegrees, sortedAzimuths[i]! - sortedAzimuths[i - 1]!);
+  }
+  return {
+    segments,
+    terminalTips,
+    primaryAzimuthsDegrees: WINTER_PRIMARY_EMERGENCE_AZIMUTHS_DEGREES,
+    maximumAzimuthGapDegrees,
+    branchingOrders: 3,
+  };
+}
+
+function quantizeWinterWoodAttributes(geometry: THREE.BufferGeometry): void {
+  const normal = geometry.getAttribute("normal");
+  if (normal) {
+    const quantizedNormals = new Int8Array(normal.count * 3);
+    for (let i = 0; i < normal.count; i += 1) {
+      quantizedNormals[i * 3] = Math.round(clamp(normal.getX(i), -1, 1) * 127);
+      quantizedNormals[i * 3 + 1] = Math.round(clamp(normal.getY(i), -1, 1) * 127);
+      quantizedNormals[i * 3 + 2] = Math.round(clamp(normal.getZ(i), -1, 1) * 127);
+    }
+    geometry.setAttribute("normal", new THREE.BufferAttribute(quantizedNormals, 3, true));
+  }
+  const color = geometry.getAttribute("color");
+  if (color) {
+    const quantizedColors = new Uint8Array(color.count * 3);
+    for (let i = 0; i < color.count; i += 1) {
+      quantizedColors[i * 3] = Math.round(clamp(color.getX(i), 0, 1) * 255);
+      quantizedColors[i * 3 + 1] = Math.round(clamp(color.getY(i), 0, 1) * 255);
+      quantizedColors[i * 3 + 2] = Math.round(clamp(color.getZ(i), 0, 1) * 255);
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(quantizedColors, 3, true));
+  }
+}
+
+function pushFacetedTaperedPrism(
+  positions: number[],
+  normals: number[],
+  indices: number[],
+  segment: WinterBranchSegmentSpec,
+): void {
+  const direction = branchNormalize(branchSubtract(segment.end, segment.start), [0, 1, 0]);
+  const reference: BranchVec3 = Math.abs(direction[1]) < 0.86 ? [0, 1, 0] : [1, 0, 0];
+  let u = branchCross(reference, direction);
+  u = branchNormalize(u, [1, 0, 0]);
+  const v = branchNormalize(branchCross(direction, u), [0, 0, 1]);
+  const length = Math.max(0.001, Math.hypot(segment.end[0] - segment.start[0], segment.end[1] - segment.start[1], segment.end[2] - segment.start[2]));
+  const axialSlope = (segment.radiusStart - segment.radiusEnd) / length;
+  const ringPoint = (center: BranchVec3, radius: number, side: number): BranchVec3 => {
+    const angle = segment.phase + (side / segment.radialSides) * Math.PI * 2;
+    const ca = Math.cos(angle) * radius;
+    const sa = Math.sin(angle) * radius;
+    return [center[0] + u[0] * ca + v[0] * sa, center[1] + u[1] * ca + v[1] * sa, center[2] + u[2] * ca + v[2] * sa];
+  };
+
+  for (let side = 0; side < segment.radialSides; side += 1) {
+    const next = (side + 1) % segment.radialSides;
+    const base = positions.length / 3;
+    const start0 = ringPoint(segment.start, segment.radiusStart, side);
+    const end0 = ringPoint(segment.end, segment.radiusEnd, side);
+    const end1 = ringPoint(segment.end, segment.radiusEnd, next);
+    const start1 = ringPoint(segment.start, segment.radiusStart, next);
+    positions.push(...start0, ...end0, ...end1, ...start1);
+    const midAngle = segment.phase + ((side + 0.5) / segment.radialSides) * Math.PI * 2;
+    const radial: BranchVec3 = [
+      u[0] * Math.cos(midAngle) + v[0] * Math.sin(midAngle),
+      u[1] * Math.cos(midAngle) + v[1] * Math.sin(midAngle),
+      u[2] * Math.cos(midAngle) + v[2] * Math.sin(midAngle),
+    ];
+    const normal = branchNormalize([
+      radial[0] + direction[0] * axialSlope,
+      radial[1] + direction[1] * axialSlope,
+      radial[2] + direction[2] * axialSlope,
+    ], radial);
+    for (let vertex = 0; vertex < 4; vertex += 1) normals.push(...normal);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+}
+
+/** Builds one shared closed-cross-section winter wood geometry. Structural
+ * wood uses four-sided sections where thick lower limbs would otherwise read
+ * triangular at close range and three-sided sections for lighter members; all
+ * fine twigs are triangular prisms. No planar ribbons, crossed cards, camera
+ * billboards, line primitives, or texture geometry are used. */
+export function buildWinterWoodGeometry(tier: "near" | "mid", component: "structural" | "twig"): THREE.BufferGeometry {
+  const skeleton = buildWinterBranchSkeleton(tier);
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  for (const segment of skeleton.segments) {
+    if (segment.component !== component) continue;
+    pushFacetedTaperedPrism(positions, normals, indices, segment);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  geometry.userData.winterLod = {
+    tier,
+    component,
+    construction: "closed faceted tapered triangular/four-sided prism segments",
+    triangles: indices.length / 3,
+    segments: skeleton.segments.filter((segment) => segment.component === component).length,
+    primaryCount: skeleton.primaryAzimuthsDegrees.length,
+    maximumAzimuthGapDegrees: skeleton.maximumAzimuthGapDegrees,
+    branchingOrders: skeleton.branchingOrders,
+    terminalTipCount: component === "twig" ? skeleton.terminalTips.length : 0,
+    terminalTips: component === "twig" ? skeleton.terminalTips : [],
+  };
+  const painted = paintWoodGeometry(geometry, 4.46);
+  quantizeWinterWoodAttributes(painted);
+  return painted;
+}
+
 export const TRUNK_CLOSE_FADE_START_METERS = 1.2;
 export const TRUNK_CLOSE_FADE_END_METERS = 5.2;
 
@@ -964,6 +1311,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
   const lamps = world.points.filter((p) => p.kind === "lamp");
 
   const treeCells: TreeCell[] = [];
+  const winterLodCells = new Map<string, WinterLodCellState>();
   let woodlandInterior: Record<CanopyArchetype, {
     mesh: THREE.InstancedMesh;
     canopies: OHillWoodlandInteriorCanopy[];
@@ -989,6 +1337,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
 
     const trunkGeometry = buildTrunkGeometry();
     const branchScaffoldGeometry = buildBranchScaffoldGeometry();
+    const winterNearStructuralGeometry = buildWinterWoodGeometry("near", "structural");
+    const winterNearTwigGeometry = buildWinterWoodGeometry("near", "twig");
+    const winterMidStructuralGeometry = buildWinterWoodGeometry("mid", "structural");
     const canopyGeometries: Record<CanopyGeometryDetail, Record<CanopyArchetype, THREE.BufferGeometry>> = {
       high: {
         spreading: buildCanopyGeometry("spreading", "high"),
@@ -1025,6 +1376,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     disposables.push(
       trunkGeometry,
       branchScaffoldGeometry,
+      winterNearStructuralGeometry,
+      winterNearTwigGeometry,
+      winterMidStructuralGeometry,
       ...Object.values(canopyGeometries.high),
       ...Object.values(canopyGeometries.medium),
       farCanopyGeometry,
@@ -1087,6 +1441,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       const fullCanopyCounts = countVisibleCanopyBatches(cellPlans, cellPlans.length, consolidatedCanopies, consolidatedCanopySlot);
       const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, cellTrees.length);
       const branchScaffolds = new THREE.InstancedMesh(branchScaffoldGeometry, branchMaterial, cellTrees.length);
+      const winterNearStructuralScaffolds = new THREE.InstancedMesh(winterNearStructuralGeometry, branchMaterial, cellTrees.length);
+      const winterNearTwigScaffolds = new THREE.InstancedMesh(winterNearTwigGeometry, branchMaterial, cellTrees.length);
+      const winterMidStructuralScaffolds = new THREE.InstancedMesh(winterMidStructuralGeometry, branchMaterial, cellTrees.length);
       const makeCanopyMesh = (archetype: CanopyArchetype): THREE.InstancedMesh => new THREE.InstancedMesh(
         consolidatedCanopies && archetype === consolidatedCanopySlot ? consolidatedCanopyGeometryFor!("high", cellPlans) : canopyGeometries.high[archetype],
         canopyMaterial,
@@ -1100,11 +1457,26 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       const farCanopies = new THREE.InstancedMesh(farCanopyGeometry, canopyMaterial, cellTrees.length);
       trunks.name = `tree-trunks-${key}`;
       branchScaffolds.name = `tree-branch-scaffolds-${key}`;
+      winterNearStructuralScaffolds.name = `tree-winter-near-structural-scaffolds-${key}`;
+      winterNearTwigScaffolds.name = `tree-winter-near-twig-scaffolds-${key}`;
+      winterMidStructuralScaffolds.name = `tree-winter-mid-structural-scaffolds-${key}`;
       farCanopies.name = `tree-far-canopies-${key}`;
       trunks.castShadow = true;
       trunks.receiveShadow = true;
       branchScaffolds.castShadow = true;
       branchScaffolds.receiveShadow = true;
+      winterNearStructuralScaffolds.castShadow = true;
+      winterNearStructuralScaffolds.receiveShadow = true;
+      winterNearTwigScaffolds.castShadow = false;
+      winterNearTwigScaffolds.receiveShadow = true;
+      winterMidStructuralScaffolds.castShadow = true;
+      winterMidStructuralScaffolds.receiveShadow = true;
+      winterNearStructuralScaffolds.count = 0;
+      winterNearTwigScaffolds.count = 0;
+      winterMidStructuralScaffolds.count = 0;
+      winterNearStructuralScaffolds.visible = false;
+      winterNearTwigScaffolds.visible = false;
+      winterMidStructuralScaffolds.visible = false;
       farCanopies.castShadow = true;
       farCanopies.receiveShadow = true;
       applyLeafShadowConsistency(farCanopies);
@@ -1122,6 +1494,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       let maxCanopyY = -Infinity;
       const canopyIndexes: number[] = [];
       const canopyWriteCounts = emptyCanopyCounts();
+      const cellWinterRecords: WinterTreeRecord[] = [];
       for (let i = 0; i < cellTrees.length; i += 1) {
         const tree = cellTrees[i]!;
         const plan = cellPlans[i]!;
@@ -1170,6 +1543,33 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         branchScaffolds.setMatrixAt(i, scratchMatrix);
         branchScaffolds.setColorAt(i, scratchColor);
+        const winterMatrix = new Float32Array(scratchMatrix.elements);
+        // A negative local X scale is a true mirror, not another yaw: half the
+        // winter instances reverse the shared asymmetric skeleton handedness.
+        // The existing positive matrix remains byte-for-byte unchanged in the
+        // growing-season scaffold mesh above; only this copied winter pose is
+        // mirrored. Double-sided wood material ownership is unchanged.
+        if ((hashString(`${tree.id}:winter-mirror`) & 1) !== 0) {
+          winterMatrix[0] = -winterMatrix[0]!;
+          winterMatrix[1] = -winterMatrix[1]!;
+          winterMatrix[2] = -winterMatrix[2]!;
+        }
+        const winterInstanceColor = new Float32Array([scratchColor.r, scratchColor.g, scratchColor.b]);
+        const colorMean = (winterInstanceColor[0]! + winterInstanceColor[1]! + winterInstanceColor[2]!) / 3;
+        for (let channel = 0; channel < 3; channel += 1) {
+          // Winter wood is deliberately a little darker and less saturated than
+          // the sunlit trunk instance. This stays inside the existing
+          // vertex/instance color ownership; no new material or program exists.
+          winterInstanceColor[channel] = (winterInstanceColor[channel]! * 0.8 + colorMean * 0.2) * 0.68;
+        }
+        cellWinterRecords.push({
+          ordinal: i,
+          x: plan.x,
+          z: plan.z,
+          lodCellKey: `${Math.floor(plan.x / WINTER_LOD_CELL_SIZE_METERS)},${Math.floor(plan.z / WINTER_LOD_CELL_SIZE_METERS)}`,
+          matrix: winterMatrix,
+          color: winterInstanceColor,
+        });
         const detailedVerticalExtent = canopyVerticalExtents[plan.archetype];
         const farHorizontalCorrection = archetypeSpec.referenceCrownRadiusMeters / FAR_CANOPY_REFERENCE_CROWN_RADIUS_METERS;
         const farYScale =
@@ -1193,6 +1593,9 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       }
       trunks.instanceMatrix.needsUpdate = true;
       branchScaffolds.instanceMatrix.needsUpdate = true;
+      winterNearStructuralScaffolds.instanceMatrix.needsUpdate = true;
+      winterNearTwigScaffolds.instanceMatrix.needsUpdate = true;
+      winterMidStructuralScaffolds.instanceMatrix.needsUpdate = true;
       farCanopies.instanceMatrix.needsUpdate = true;
       if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
       if (branchScaffolds.instanceColor) branchScaffolds.instanceColor.needsUpdate = true;
@@ -1208,16 +1611,22 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       const bounds = new THREE.Sphere(new THREE.Vector3(cx, boundsCenterY, cz), boundsRadius);
       trunks.boundingSphere = bounds.clone();
       branchScaffolds.boundingSphere = bounds.clone();
+      winterNearStructuralScaffolds.boundingSphere = bounds.clone();
+      winterNearTwigScaffolds.boundingSphere = bounds.clone();
+      winterMidStructuralScaffolds.boundingSphere = bounds.clone();
       farCanopies.boundingSphere = bounds;
       trunks.frustumCulled = true;
       branchScaffolds.frustumCulled = true;
+      winterNearStructuralScaffolds.frustumCulled = true;
+      winterNearTwigScaffolds.frustumCulled = true;
+      winterMidStructuralScaffolds.frustumCulled = true;
       farCanopies.frustumCulled = true;
       for (const mesh of Object.values(canopies)) {
         mesh.boundingSphere = bounds.clone();
         mesh.frustumCulled = true;
       }
-      group.add(trunks, branchScaffolds, ...Object.values(canopies), farCanopies);
-      treeCells.push({
+      group.add(trunks, branchScaffolds, winterNearStructuralScaffolds, winterNearTwigScaffolds, winterMidStructuralScaffolds, ...Object.values(canopies), farCanopies);
+      const treeCell: TreeCell = {
         x: cx,
         z: cz,
         radius,
@@ -1229,11 +1638,27 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         canopyIndexes,
         trunks,
         branchScaffolds,
+        winterNearStructuralScaffolds,
+        winterNearTwigScaffolds,
+        winterMidStructuralScaffolds,
+        winterRecords: cellWinterRecords,
+        winterCounts: { near: 0, mid: 0, far: 0 },
+        branchMatrixSnapshot: new Float32Array(branchScaffolds.instanceMatrix.array),
+        branchColorSnapshot: branchScaffolds.instanceColor ? new Float32Array(branchScaffolds.instanceColor.array) : null,
         canopies,
         farCanopies,
         consolidatedCanopies,
         consolidatedCanopySlot,
-      });
+      };
+      treeCells.push(treeCell);
+      for (const record of cellWinterRecords) {
+        let lodCell = winterLodCells.get(record.lodCellKey);
+        if (!lodCell) {
+          lodCell = { key: record.lodCellKey, members: [], tier: null, distanceMeters: Infinity };
+          winterLodCells.set(record.lodCellKey, lodCell);
+        }
+        lodCell.members.push({ cell: treeCell, record });
+      }
     }
 
     if (ohillWoodland.interiorCanopies.length > 0) {
@@ -1401,6 +1826,119 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     }
   }
 
+  function desiredWinterTier(distanceMeters: number): WinterLodTier {
+    if (distanceMeters < WINTER_LOD_NEAR_DISTANCE_METERS) return 0;
+    if (distanceMeters < WINTER_LOD_MID_DISTANCE_METERS) return 1;
+    return 2;
+  }
+
+  function keepWinterTier(tier: WinterLodTier, distanceMeters: number): boolean {
+    if (tier === 0) return distanceMeters < WINTER_LOD_NEAR_DISTANCE_METERS + WINTER_LOD_HYSTERESIS_METERS;
+    if (tier === 1) {
+      return distanceMeters >= WINTER_LOD_NEAR_DISTANCE_METERS - WINTER_LOD_HYSTERESIS_METERS
+        && distanceMeters < WINTER_LOD_MID_DISTANCE_METERS + WINTER_LOD_HYSTERESIS_METERS;
+    }
+    return distanceMeters >= WINTER_LOD_MID_DISTANCE_METERS - WINTER_LOD_HYSTERESIS_METERS;
+  }
+
+  function writeWinterInstance(mesh: THREE.InstancedMesh, record: WinterTreeRecord, index: number): void {
+    scratchMatrix.fromArray(record.matrix);
+    mesh.setMatrixAt(index, scratchMatrix);
+    scratchColor.setRGB(record.color[0]!, record.color[1]!, record.color[2]!);
+    mesh.setColorAt(index, scratchColor);
+  }
+
+  /** Repacks the fixed per-render-cell instance arrays after any 32 m winter
+   * LOD cell crosses a tier threshold. Every member of a winter LOD cell is
+   * written in the same synchronous pass, so a cell swaps atomically; no tree
+   * can straddle near/mid/far geometry for a frame. Far wood reuses the exact
+   * legacy scaffold geometry and the pre-existing branch mesh, while only the
+   * near/mid tiers pay for volumetric wood. */
+  function refreshWinterWoodLod(force = false): boolean {
+    if (treeCells.length === 0 || winterLodCells.size === 0 || canopiesAllowed) return false;
+    const x = viewX ?? 0;
+    const z = viewZ ?? 0;
+    let tierChanged = false;
+    for (const lodCell of winterLodCells.values()) {
+      let nearest = Infinity;
+      for (const member of lodCell.members) {
+        nearest = Math.min(nearest, Math.hypot(member.record.x - x, member.record.z - z));
+      }
+      lodCell.distanceMeters = nearest;
+      const nextTier = lodCell.tier === null || !keepWinterTier(lodCell.tier, nearest)
+        ? desiredWinterTier(nearest)
+        : lodCell.tier;
+      if (nextTier !== lodCell.tier) {
+        lodCell.tier = nextTier;
+        tierChanged = true;
+      }
+    }
+    if (!force && !tierChanged) return false;
+
+    for (const cell of treeCells) {
+      let nearWrite = 0;
+      let midWrite = 0;
+      let farWrite = 0;
+      for (const record of cell.winterRecords) {
+        // Tree density priority order is inherited from the parent render
+        // cell. Low/medium quality therefore removes exactly the same trees
+        // from winter wood that it removes from trunks and legacy scaffolds.
+        if (record.ordinal >= cell.visibleCount) continue;
+        const tier = winterLodCells.get(record.lodCellKey)?.tier ?? 2;
+        if (tier === 0) {
+          writeWinterInstance(cell.winterNearStructuralScaffolds, record, nearWrite);
+          writeWinterInstance(cell.winterNearTwigScaffolds, record, nearWrite);
+          nearWrite += 1;
+        } else if (tier === 1) {
+          writeWinterInstance(cell.winterMidStructuralScaffolds, record, midWrite);
+          midWrite += 1;
+        } else {
+          writeWinterInstance(cell.branchScaffolds, record, farWrite);
+          farWrite += 1;
+        }
+      }
+      cell.winterCounts.near = nearWrite;
+      cell.winterCounts.mid = midWrite;
+      cell.winterCounts.far = farWrite;
+      cell.winterNearStructuralScaffolds.count = nearWrite;
+      cell.winterNearTwigScaffolds.count = nearWrite;
+      cell.winterMidStructuralScaffolds.count = midWrite;
+      cell.branchScaffolds.count = farWrite;
+      cell.winterNearStructuralScaffolds.instanceMatrix.needsUpdate = true;
+      cell.winterNearTwigScaffolds.instanceMatrix.needsUpdate = true;
+      cell.winterMidStructuralScaffolds.instanceMatrix.needsUpdate = true;
+      cell.branchScaffolds.instanceMatrix.needsUpdate = true;
+      if (cell.winterNearStructuralScaffolds.instanceColor) cell.winterNearStructuralScaffolds.instanceColor.needsUpdate = true;
+      if (cell.winterNearTwigScaffolds.instanceColor) cell.winterNearTwigScaffolds.instanceColor.needsUpdate = true;
+      if (cell.winterMidStructuralScaffolds.instanceColor) cell.winterMidStructuralScaffolds.instanceColor.needsUpdate = true;
+      if (cell.branchScaffolds.instanceColor) cell.branchScaffolds.instanceColor.needsUpdate = true;
+      applyTreeCell(cell);
+    }
+    return true;
+  }
+
+  function restoreGrowingSeasonBranchScaffolds(): void {
+    for (const cell of treeCells) {
+      cell.branchScaffolds.instanceMatrix.array.set(cell.branchMatrixSnapshot);
+      cell.branchScaffolds.instanceMatrix.needsUpdate = true;
+      if (cell.branchScaffolds.instanceColor && cell.branchColorSnapshot) {
+        cell.branchScaffolds.instanceColor.array.set(cell.branchColorSnapshot);
+        cell.branchScaffolds.instanceColor.needsUpdate = true;
+      }
+      cell.branchScaffolds.count = cell.visibleCount;
+      cell.winterCounts.near = 0;
+      cell.winterCounts.mid = 0;
+      cell.winterCounts.far = 0;
+      cell.winterNearStructuralScaffolds.count = 0;
+      cell.winterNearTwigScaffolds.count = 0;
+      cell.winterMidStructuralScaffolds.count = 0;
+      cell.winterNearStructuralScaffolds.visible = false;
+      cell.winterNearTwigScaffolds.visible = false;
+      cell.winterMidStructuralScaffolds.visible = false;
+      applyTreeCell(cell);
+    }
+  }
+
   function applyTreeCell(cell: TreeCell): void {
     const density = distances().vegetationDensity;
     const visibleCount = density >= 1 ? cell.trees.length : Math.max(1, Math.ceil(cell.trees.length * density));
@@ -1409,14 +1947,19 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
       cell.visibleCount = visibleCount;
       cell.visibleCanopyCounts = canopyCounts;
       cell.trunks.count = visibleCount;
-      cell.branchScaffolds.count = visibleCount;
+      cell.branchScaffolds.count = canopiesAllowed ? visibleCount : cell.winterCounts.far;
       cell.farCanopies.count = visibleCount;
       for (const archetype of CANOPY_ARCHETYPE_IDS) {
         cell.canopies[archetype].count = canopyCounts[archetype];
       }
     }
     cell.trunks.visible = cell.band < 2;
-    cell.branchScaffolds.visible = cell.band < 2 && quality !== "low";
+    const woodVisible = cell.band < 2 && quality !== "low";
+    const winterWood = !canopiesAllowed;
+    cell.branchScaffolds.visible = woodVisible && (!winterWood || cell.winterCounts.far > 0);
+    cell.winterNearStructuralScaffolds.visible = woodVisible && winterWood && cell.winterCounts.near > 0;
+    cell.winterNearTwigScaffolds.visible = woodVisible && winterWood && cell.winterCounts.near > 0;
+    cell.winterMidStructuralScaffolds.visible = woodVisible && winterWood && cell.winterCounts.mid > 0;
     const detailedVisible = canopiesAllowed && quality !== "low" && cell.band < 2;
     for (const mesh of Object.values(cell.canopies)) mesh.visible = detailedVisible && mesh.count > 0;
     // Winter strips leaves from the mid tier, but a sparse distant winter mass
@@ -1428,15 +1971,24 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
     cell.farCanopies.visible = cell.band === 2 || (quality === "low" && canopiesAllowed && cell.band < 3);
   }
 
+  function winterWoodVisible(cell: TreeCell): boolean {
+    return cell.winterNearStructuralScaffolds.visible || cell.winterNearTwigScaffolds.visible || cell.winterMidStructuralScaffolds.visible;
+  }
+
   function updateAllTreeCells(): boolean {
     let changed = false;
     for (const cell of treeCells) {
       const trunksVisible = cell.trunks.visible;
       const canopiesVisible = Object.values(cell.canopies).some((mesh) => mesh.visible);
       const farVisible = cell.farCanopies.visible;
+      const winterVisible = winterWoodVisible(cell);
       const count = cell.visibleCount;
       applyTreeCell(cell);
-      changed ||= trunksVisible !== cell.trunks.visible || canopiesVisible !== Object.values(cell.canopies).some((mesh) => mesh.visible) || farVisible !== cell.farCanopies.visible || count !== cell.visibleCount;
+      changed ||= trunksVisible !== cell.trunks.visible
+        || canopiesVisible !== Object.values(cell.canopies).some((mesh) => mesh.visible)
+        || winterVisible !== winterWoodVisible(cell)
+        || farVisible !== cell.farCanopies.visible
+        || count !== cell.visibleCount;
     }
     return changed;
   }
@@ -1469,6 +2021,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
           changed = true;
         }
       }
+      changed = refreshWinterWoodLod() || changed;
       return changed;
     },
     updateTime(elapsedSeconds: number) {
@@ -1485,6 +2038,7 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         }
       }
       updateAllTreeCells();
+      refreshWinterWoodLod(true);
       applyWoodlandInterior();
       groundCover.setQuality(next);
     },
@@ -1493,11 +2047,14 @@ export function buildVegetation(world: WorldSnapshot, terrain?: TerrainSampler, 
         groundCover.setSeason(next);
         return;
       }
+      const wasWinter = season === "winter";
       season = next;
       for (const cell of treeCells) writeCanopyColors(cell, season);
       writeWoodlandInteriorColors(season);
       canopiesAllowed = next !== "winter";
       updateAllTreeCells();
+      if (next === "winter") refreshWinterWoodLod(true);
+      else if (wasWinter) restoreGrowingSeasonBranchScaffolds();
       groundCover.setSeason(next);
     },
     setNight(night: boolean) {

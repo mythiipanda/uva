@@ -4,6 +4,7 @@ import type { Vec2, WorldSnapshot } from "@/types/world";
 import type { TerrainSampler } from "./terrain-sampler";
 import { GRASS, GRASS_DARK, GRASS_DRY } from "../materials/palette";
 import { applyStylizedLighting } from "../render/materials";
+import { turfMicrotextureActiveUniform, turfMicrotextureAtlasTexture } from "../render/turf-microtexture";
 import { QUALITY_PROFILES } from "../render/quality";
 import { hashString, mulberry32, pointInPolygon, ringDistance, simplifyRing, valueNoise2 } from "./geo";
 import { axisCoords, lawnAxis, type LawnAxis } from "./lawn";
@@ -564,6 +565,8 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
   material.onBeforeCompile = (shader, renderer) => {
     baseOnBeforeCompile(shader, renderer);
     shader.uniforms.uvaTurfCarpetColor = carpetColor;
+    shader.uniforms.uvaTurfMicrotextureAtlas = { value: turfMicrotextureAtlasTexture() };
+    shader.uniforms.uvaTurfMicrotextureAtlasActive = turfMicrotextureActiveUniform();
     shader.vertexShader = shader.vertexShader
       .replace(
         "#define LAMBERT",
@@ -596,7 +599,9 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
       .replace(
         "#define LAMBERT",
         `#define LAMBERT
-        uniform vec3 uvaTurfCarpetColor;`,
+        uniform vec3 uvaTurfCarpetColor;
+        uniform sampler2D uvaTurfMicrotextureAtlas;
+        uniform float uvaTurfMicrotextureAtlasActive;`,
       )
       .replace(
         "float uvaSurfaceMicroRelief = 0.0;",
@@ -641,6 +646,61 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // wormlike marks everywhere.
         float uvaTurfDensityNoise = uvaValueNoise(uvaTurfP * 0.85 + vec2(9.4, 3.6));
         float uvaTurfDensity = 0.72 + smoothstep(0.18, 0.86, uvaTurfDensityNoise) * 0.28;
+        // Photographic Grass001 residual ownership follows the same measured
+        // Lawn corridor as the terrain cascade. This is still material/color
+        // ownership only: no grass instance geometry, density, orientation, or
+        // placement changes. Two same-scale rotated/offset reads are blended by
+        // nonrepeating low-frequency noise so the authored 1.4 m donor tile cannot
+        // align as a rectangular repeat; hardware mips plus explicit footprint
+        // bias provide the low-pass. The residual is zero-mean luminance/chroma,
+        // never donor albedo.
+        vec2 uvaTurfPhotoLawnRelative = vUvaWorldPosition.xz - vec2(-0.03877, 0.44485);
+        vec2 uvaTurfPhotoLawnAxis = vec2(-0.391635, 0.920121);
+        float uvaTurfPhotoLawnT = dot(uvaTurfPhotoLawnRelative, uvaTurfPhotoLawnAxis);
+        float uvaTurfPhotoLawnL = dot(uvaTurfPhotoLawnRelative, vec2(uvaTurfPhotoLawnAxis.y, -uvaTurfPhotoLawnAxis.x));
+        float uvaTurfPhotoLawnMask = smoothstep(22.0, 30.0, uvaTurfPhotoLawnT)
+          * (1.0 - smoothstep(304.0, 312.0, uvaTurfPhotoLawnT))
+          * (1.0 - smoothstep(43.0, 52.0, abs(uvaTurfPhotoLawnL)));
+        float uvaTurfPhotoOwner = uvaTurfPhotoLawnMask * uvaTurfMicrotextureAtlasActive;
+        float uvaTurfPhotoMicroMask = uvaTurfPhotoOwner
+          * (1.0 - smoothstep(10.0, 28.0, uvaTurfDistance))
+          * (1.0 - smoothstep(0.024, 0.07, uvaTurfPixelPitch));
+        float uvaTurfPhotoMesoMask = uvaTurfPhotoOwner
+          * (1.0 - smoothstep(18.0, 58.0, uvaTurfDistance))
+          * (1.0 - smoothstep(0.05, 0.16, uvaTurfPixelPitch));
+        float uvaTurfPhotoBroadMesoMask = uvaTurfPhotoOwner
+          * (1.0 - smoothstep(24.0, 85.0, uvaTurfDistance))
+          * (1.0 - smoothstep(0.08, 0.28, uvaTurfPixelPitch));
+        float uvaTurfPhotoMask = max(max(uvaTurfPhotoMicroMask, uvaTurfPhotoMesoMask), uvaTurfPhotoBroadMesoMask);
+        float uvaTurfPhotoMicroCentered = 0.0;
+        float uvaTurfPhotoMesoCentered = 0.0;
+        float uvaTurfPhotoBroadMesoCentered = 0.0;
+        float uvaTurfPhotoChromaCentered = 0.0;
+        if (uvaTurfPhotoMask > 0.0005) {
+          vec2 uvaTurfPhotoP = uvaTurfP / 1.4;
+          vec2 uvaTurfPhotoUvA = vec2(
+            uvaTurfPhotoP.x * 0.920505 - uvaTurfPhotoP.y * 0.390731,
+            uvaTurfPhotoP.x * 0.390731 + uvaTurfPhotoP.y * 0.920505
+          ) + vec2(0.127, 0.713);
+          vec2 uvaTurfPhotoUvB = vec2(
+            uvaTurfPhotoP.x * 0.754710 + uvaTurfPhotoP.y * 0.656059,
+            -uvaTurfPhotoP.x * 0.656059 + uvaTurfPhotoP.y * 0.754710
+          ) + vec2(0.571, 0.191);
+          float uvaTurfPhotoBlend = smoothstep(0.28, 0.72, uvaValueNoise(uvaTurfP * 0.073 + vec2(17.9, 4.6)));
+          float uvaTurfPhotoLodBias = clamp(log2(max(uvaTurfPixelPitch / 0.002734375, 1.0)) * 0.08, 0.0, 0.55);
+          vec4 uvaTurfPhotoSampleA = texture2D(uvaTurfMicrotextureAtlas, uvaTurfPhotoUvA, uvaTurfPhotoLodBias);
+          vec4 uvaTurfPhotoSampleB = texture2D(uvaTurfMicrotextureAtlas, uvaTurfPhotoUvB, uvaTurfPhotoLodBias);
+          vec4 uvaTurfPhotoSample = mix(uvaTurfPhotoSampleA, uvaTurfPhotoSampleB, uvaTurfPhotoBlend);
+          uvaTurfPhotoMicroCentered = (uvaTurfPhotoSample.r * 2.0 - 1.0) * 0.55 * uvaTurfPhotoMicroMask;
+          uvaTurfPhotoMesoCentered = (uvaTurfPhotoSample.g * 2.0 - 1.0) * 0.18 * uvaTurfPhotoMesoMask;
+          uvaTurfPhotoBroadMesoCentered = (uvaTurfPhotoSample.b * 2.0 - 1.0) * 0.14 * uvaTurfPhotoBroadMesoMask;
+          uvaTurfPhotoChromaCentered = (uvaTurfPhotoSample.a * 2.0 - 1.0) * 0.055 * uvaTurfPhotoMask;
+        }
+        // Where the photographic carrier is active, partially soften the older
+        // hash/fill carrier rather than stacking noise on noise. The finite
+        // blade, tone, dry, density, seasonal, and carpet cascades remain present.
+        float uvaTurfPhotoSyntheticFiberShare = 1.0 - uvaTurfPhotoMicroMask * 0.3;
+        float uvaTurfPhotoSyntheticFillShare = 1.0 - max(uvaTurfPhotoMicroMask, uvaTurfPhotoMesoMask) * 0.26;
         // Continuous millimetre-scale leaf-tip/occlusion filler. The finite
         // dash lattices intentionally leave gaps between individual blade
         // marks, but dense maintained turf never exposes a constant flat
@@ -660,7 +720,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaTurfFillTips = smoothstep(0.50, 0.95, uvaTurfFillNoise);
         float uvaTurfFillGaps = 1.0 - smoothstep(0.05, 0.50, uvaTurfFillNoise);
         float uvaTurfFillCentered =
-          (uvaTurfFillTips * 0.62 - uvaTurfFillGaps * 0.82 + 0.045) * uvaTurfFillFade;
+          (uvaTurfFillTips * 0.62 - uvaTurfFillGaps * 0.82 + 0.045) * uvaTurfFillFade * uvaTurfPhotoSyntheticFillShare;
         for (int uvaTurfLayer = 0; uvaTurfLayer < 3; uvaTurfLayer += 1) {
           vec2 uvaTurfSeedOffset = vec2(17.1, 3.7);
           float uvaTurfLayerWeight = 0.46;
@@ -750,7 +810,9 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // equally light or dark produces the uniform worm/coral noise rejected
         // in review.
         float uvaTurfFiberContrast = uvaTurfFiberSigned * 0.88 + (uvaTurfFiberCoverage - 0.18) * 0.68;
-        float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade;
+        float uvaTurfFiberCentered = clamp(uvaTurfFiberContrast, -0.68, 0.68) * uvaTurfDetailFade * uvaTurfPhotoSyntheticFiberShare;
+        float uvaTurfPhotoLuminance = uvaTurfPhotoMicroCentered * 0.55 + uvaTurfPhotoMesoCentered * 0.72 + uvaTurfPhotoBroadMesoCentered * 1.45;
+        float uvaTurfPhotoGreenChroma = uvaTurfPhotoChromaCentered * 0.62;
         // Restrained broad tonal variation: low-frequency enough to read as
         // maintained turf rather than noise, and luminance-led so it does not
         // create dry yellow blotches on the Lawn or residential greens.
@@ -769,7 +831,7 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         float uvaTurfDryClose = uvaValueNoise(uvaTurfP * 1.05 + vec2(4.8, 11.6));
         float uvaTurfDryCentered = clamp(((uvaTurfDryBroad - 0.5) * 0.55 + (uvaTurfDryClose - 0.5) * 0.45) * 1.9, -0.24, 0.24) * (1.0 - smoothstep(24.0, 48.0, uvaTurfDistance));
         float uvaTurfSparseCentered = 0.81 - uvaTurfDensity;
-        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 + uvaTurfToneCentered * 0.16 + uvaTurfDryCentered * 0.14 - uvaTurfSparseCentered * 0.035;
+        diffuseColor.rgb *= 1.0 + uvaTurfFiberCentered * 0.72 + uvaTurfFillCentered * 0.42 + uvaTurfToneCentered * 0.16 + uvaTurfDryCentered * 0.14 - uvaTurfSparseCentered * 0.035 + uvaTurfPhotoLuminance;
         diffuseColor.r *= 1.08 + uvaTurfDryCentered * 0.28 + uvaTurfSparseCentered * 0.06;
         diffuseColor.g *= 0.948 - uvaTurfDryCentered * 0.08 - uvaTurfSparseCentered * 0.035;
         diffuseColor.b *= 0.91 - uvaTurfDryCentered * 0.38 - uvaTurfSparseCentered * 0.16;
@@ -780,11 +842,14 @@ function applyTurfDistanceFade(material: THREE.MeshLambertMaterial, carpetColor:
         // reads as one maintained sward rather than patchwork.
         diffuseColor.r *= (1.0 + uvaTurfToneCentered * 0.03 + uvaTurfFiberCentered * 0.038) * (1.0 + uvaTurfFillCentered * 0.035);
         diffuseColor.b *= (1.0 - uvaTurfToneCentered * 0.034 - uvaTurfFiberCentered * 0.046) * (1.0 - uvaTurfFillCentered * 0.045);
+        diffuseColor.r *= 1.0 - uvaTurfPhotoGreenChroma * 0.38;
+        diffuseColor.g *= 1.0 + uvaTurfPhotoGreenChroma;
+        diffuseColor.b *= 1.0 - uvaTurfPhotoGreenChroma * 0.48;
         diffuseColor.rgb += vec3(0.019, 0.034, 0.0016) * uvaTurfFiberCentered;
-        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * 0.08 + uvaTurfToneCentered * 0.012, -0.08, 0.08);`,
+        float uvaSurfaceMicroRelief = clamp(uvaTurfFiberCentered * 0.115 + uvaTurfFillCentered * 0.08 + uvaTurfToneCentered * 0.012 + uvaTurfPhotoMicroCentered * 0.085 + uvaTurfPhotoMesoCentered * 0.045 + uvaTurfPhotoBroadMesoCentered * 0.025, -0.08, 0.08);`,
       );
   };
-  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v22`;
+  material.customProgramCacheKey = () => `${baseCacheKey()}-turf-distance-fade-v23-turfphoto1`;
 }
 
 export interface GroundCoverOptions {
