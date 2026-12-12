@@ -18,6 +18,7 @@ import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
+import { architectureBuildingWithLawnRangeEvidence, lawnRangeMassingEvidenceFor } from "./lawn-range-evidence";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
 import { applyEngineeringWayFacadeOwnership, engineeringWayOwnershipSpecFor, pushEngineeringWayOwnedDetails } from "./engineering-way-facade-ownership";
 import { isMaePartUnionNestedPart, maeNestedPartUpperShellBottomLocalY } from "./mae-part-union";
@@ -159,7 +160,9 @@ export function pushBuilding(
     hashString(`${building.id}:facade-shader`) & 1,
   ));
 
-  const architectureBuilding = { ...building, height: h };
+  const architectureBuilding = architectureBuildingWithLawnRangeEvidence(building, h);
+  const lawnRangeEvidence = lawnRangeMassingEvidenceFor(building.id);
+  const suppressedOpeningEdgeIndices = lawnRangeEvidence?.simplifiedOpeningEdgeIndices;
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
   const nestedMaePart = isMaePartUnionNestedPart(building.id);
@@ -170,6 +173,8 @@ export function pushBuilding(
   const openingPlan = nestedMaePart ? null : applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
     ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
     ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
+    ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
+    ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
   }), terrain);
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
   const wallBottom = nestedMaePart
@@ -219,7 +224,7 @@ export function pushBuilding(
     pushBuildingArchitecture(
       upperDetailSolid,
       upperDetailGlazing,
-      { ...building, height: h },
+      architectureBuilding,
       simple,
       h,
       {
@@ -228,6 +233,7 @@ export function pushBuilding(
         ...(holes && holes.length > 0 ? { holes } : {}),
         openingPlan: null,
         skipEntrance: true,
+        ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
       },
     );
     appendSinkTrianglesAboveY(solid, upperDetailSolid, wallBottom);
@@ -236,7 +242,7 @@ export function pushBuilding(
     pushBuildingArchitecture(
       solid,
       glazing,
-      { ...building, height: h },
+      architectureBuilding,
       simple,
       h,
       {
@@ -244,6 +250,8 @@ export function pushBuilding(
         ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
         ...(holes && holes.length > 0 ? { holes } : {}),
         openingPlan,
+        ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
+        ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
         ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
       },
     );
