@@ -135,33 +135,131 @@ function scaled<T extends THREE.BufferGeometry>(geometry: T, x: number, y: numbe
 }
 
 function headGeometry(detail: boolean): THREE.BufferGeometry {
-  if (!detail) return box(0.32, 0.34, 0.3);
-  return scaled(new THREE.SphereGeometry(0.18, 8, 5), 0.9, 1, 0.85);
+  if (!detail) return scaled(new THREE.SphereGeometry(0.18, 4, 3), 0.9, 1, 0.85);
+  return scaled(new THREE.SphereGeometry(0.18, 5, 4), 0.9, 1, 0.85);
 }
 
 function hairCapGeometry(detail: boolean): THREE.BufferGeometry {
-  if (!detail) return box(0.34, 0.11, 0.32);
-  return scaled(new THREE.SphereGeometry(0.19, 8, 2, 0, Math.PI * 2, 0, Math.PI * 0.36), 0.9, 1, 0.85);
+  const segments = detail ? 5 : 4;
+  return scaled(new THREE.SphereGeometry(0.19, segments, 2, 0, Math.PI * 2, 0, Math.PI * 0.36), 0.9, 1, 0.85);
 }
 
-function taperedBox(
+function capCrownGeometry(): THREE.BufferGeometry {
+  return scaled(new THREE.SphereGeometry(0.195, 4, 2, 0, Math.PI * 2, 0, Math.PI * 0.36), 0.92, 0.82, 0.88);
+}
+
+function capBrimGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const position = geometry.getAttribute("position");
+  for (let i = 0; i < position.count; i += 1) {
+    const frontT = position.getZ(i) + 0.5;
+    position.setX(i, position.getX(i) * (0.23 - frontT * 0.06));
+    position.setY(i, position.getY(i) * 0.032);
+    position.setZ(i, position.getZ(i) * 0.17);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Open low-poly prism: the same side-triangle cost as a box at six sides,
+ * but without the hard rectangular silhouette that reads as a Minecraft limb. */
+function taperedPrism(
   bottomWidth: number,
   topWidth: number,
   height: number,
   bottomDepth: number,
   topDepth: number,
+  radialSegments = 6,
 ): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const geometry = new THREE.CylinderGeometry(0.5, 0.5, height, radialSegments, 1, true);
   const position = geometry.getAttribute("position");
   for (let i = 0; i < position.count; i += 1) {
-    const y = position.getY(i);
-    const t = y + 0.5;
+    const t = position.getY(i) / height + 0.5;
     position.setX(i, position.getX(i) * (bottomWidth + (topWidth - bottomWidth) * t));
-    position.setY(i, y * height);
     position.setZ(i, position.getZ(i) * (bottomDepth + (topDepth - bottomDepth) * t));
   }
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function shoeGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const position = geometry.getAttribute("position");
+  for (let i = 0; i < position.count; i += 1) {
+    const toeT = position.getZ(i) + 0.5;
+    position.setX(i, position.getX(i) * (0.13 + toeT * 0.045));
+    position.setY(i, position.getY(i) * 0.08);
+    position.setZ(i, position.getZ(i) * 0.29);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+type Vec3Tuple = readonly [number, number, number];
+
+function orientGeometryAlongSegment(geometry: THREE.BufferGeometry, start: Vec3Tuple, end: Vec3Tuple): void {
+  const direction = new THREE.Vector3(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+  const length = direction.length();
+  if (length <= 1e-6) return;
+  const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+  const matrix = new THREE.Matrix4().makeRotationFromQuaternion(quaternion);
+  matrix.setPosition((start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5, (start[2] + end[2]) * 0.5);
+  geometry.applyMatrix4(matrix);
+}
+
+function segmentPart(
+  widthAtStart: number,
+  widthAtEnd: number,
+  depthAtStart: number,
+  depthAtEnd: number,
+  start: Vec3Tuple,
+  end: Vec3Tuple,
+  hex: number,
+  radialSegments = 6,
+): THREE.BufferGeometry {
+  const length = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+  const geometry = taperedPrism(widthAtStart, widthAtEnd, length, depthAtStart, depthAtEnd, radialSegments);
+  orientGeometryAlongSegment(geometry, start, end);
+  colorGeometry(geometry, hex);
+  return geometry;
+}
+
+function addHeadParts(
+  parts: THREE.BufferGeometry[],
+  palette: HumanPalette & { variant?: number },
+  options: HumanBuildOptions,
+  centerY: number,
+  centerZ = 0,
+  ry = 0,
+): void {
+  const paint = (hex: number) => options.overrideColor ?? hex;
+  const push = (geometry: THREE.BufferGeometry, hex: number, x: number, y: number, z: number, rx = 0, partRy = ry, rz = 0) => {
+    parts.push(part(geometry, paint(hex), x, y, z, rx, partRy, rz));
+  };
+  const variant = palette.variant ?? 0;
+  const wearsCap = variant % 4 === 1;
+  push(headGeometry(options.detail), palette.skin, 0, centerY, centerZ);
+  // At silhouette range the scalp/hat color separation is intentionally
+  // absent; one ellipsoid cranium keeps the distant shape honest without
+  // spending the detail budget on unreadable accessories.
+  if (!options.detail) return;
+  if (wearsCap) {
+    push(capCrownGeometry(), palette.accent, 0, centerY + 0.012, centerZ - 0.004);
+    push(capBrimGeometry(), palette.accent, 0, centerY + 0.045, centerZ + 0.135, -0.05);
+    push(taperedPrism(0.2, 0.24, 0.12, 0.04, 0.055, 5), palette.hair, 0, centerY - 0.03, centerZ - 0.142);
+  } else {
+    const longHair = variant % 3 === 0;
+    push(hairCapGeometry(options.detail), palette.hair, 0, centerY, centerZ - 0.005);
+    push(
+      taperedPrism(0.2, 0.27, longHair ? 0.27 : 0.18, 0.04, 0.055, 5),
+      palette.hair,
+      0,
+      centerY - (longHair ? 0.065 : 0.025),
+      centerZ - 0.142,
+    );
+  }
+  push(new THREE.PlaneGeometry(0.026, 0.022), 0x1c1712, -0.058, centerY + 0.005, centerZ + 0.154);
+  push(new THREE.PlaneGeometry(0.026, 0.022), 0x1c1712, 0.058, centerY + 0.005, centerZ + 0.154);
 }
 
 function humanPose(npc: NpcState): HumanPose {
@@ -217,7 +315,7 @@ function humanPalette(npc: NpcState): HumanPalette & { variant: number } {
 
 function addStandingParts(
   parts: THREE.BufferGeometry[],
-  palette: HumanPalette,
+  palette: HumanPalette & { variant?: number },
   pose: HumanPose,
   options: HumanBuildOptions,
 ): void {
@@ -227,11 +325,11 @@ function addStandingParts(
   const strideWave = moving ? Math.cos(cycle * TAU) : 0;
   const liftWave = moving ? Math.sin(cycle * TAU) : 0;
   const stride = (pose === "jogging" ? 0.15 : pose === "walking" ? 0.095 : 0) * strideWave;
-  const legSwing = (pose === "jogging" ? 0.3 : pose === "walking" ? 0.2 : 0) * strideWave;
   const armStride = stride * 0.85;
   const lift = pose === "jogging" ? 0.045 : pose === "walking" ? 0.025 : 0;
   const leftFootLift = Math.max(0, -liftWave) * lift;
   const rightFootLift = Math.max(0, liftWave) * lift;
+  const torsoTwist = moving ? liftWave * (pose === "jogging" ? 0.055 : 0.038) : 0;
   const add = (
     geometry: THREE.BufferGeometry,
     hex: number,
@@ -244,41 +342,72 @@ function addStandingParts(
   ) => {
     parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz));
   };
+  const addSegment = (
+    widthAtStart: number,
+    widthAtEnd: number,
+    start: Vec3Tuple,
+    end: Vec3Tuple,
+    hex: number,
+    radialSegments = 6,
+  ) => {
+    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments));
+  };
+
+  const leg = (side: -1 | 1, footZ: number, footLift: number, segmented: boolean): void => {
+    const hip: Vec3Tuple = [side * 0.105, 0.94, 0];
+    const ankle: Vec3Tuple = [side * 0.112, segmented ? 0.125 + footLift : 0.045, footZ];
+    if (!segmented) {
+      addSegment(0.15, 0.115, hip, ankle, palette.pants);
+      return;
+    }
+    const kneeY = 0.52 + footLift * 0.35;
+    const downT = (hip[1] - kneeY) / Math.max(0.001, hip[1] - ankle[1]);
+    const knee: Vec3Tuple = [
+      side * 0.108,
+      kneeY,
+      footZ * downT + 0.032 + footLift * 0.25,
+    ];
+    addSegment(0.155, 0.125, hip, knee, palette.pants);
+    addSegment(0.12, 0.09, knee, ankle, palette.pants);
+    add(shoeGeometry(), palette.shoes, side * 0.112, 0.045 + footLift, 0.055 + footZ, footLift > 0.002 ? 0.13 : 0, side * 0.04);
+  };
 
   if (options.detail) {
-    add(box(0.18, 0.09, 0.29), palette.shoes, -0.11, 0.045 + leftFootLift, 0.04 + stride);
-    add(box(0.18, 0.09, 0.29), palette.shoes, 0.11, 0.045 + rightFootLift, 0.04 - stride);
-    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, -0.11, 0.42 + leftFootLift * 0.45, stride, -legSwing);
-    add(taperedBox(0.14, 0.17, 0.66, 0.15, 0.18), palette.pants, 0.11, 0.42 + rightFootLift * 0.45, -stride, legSwing);
-    add(box(0.42, 0.2, 0.24), palette.pants, 0, 0.8, 0);
-    add(taperedBox(0.42, 0.5, 0.58, 0.23, 0.27), palette.shirt, 0, 1.16, 0);
-    add(box(0.28, 0.07, 0.27), palette.accent, 0, 1.47, 0.005);
-    add(box(0.13, 0.12, 0.13), palette.skin, 0, 1.51, 0);
-    add(taperedBox(0.12, 0.15, 0.34, 0.14, 0.17), palette.shirt, -0.315, 1.24, -armStride, legSwing * 0.7, 0, 0.05);
-    add(taperedBox(0.12, 0.15, 0.34, 0.14, 0.17), palette.shirt, 0.315, 1.24, armStride, -legSwing * 0.7, 0, -0.05);
-    add(taperedBox(0.1, 0.12, 0.3, 0.11, 0.13), palette.skin, -0.325, 0.94, -armStride * 1.2, legSwing * 0.5, 0, 0.03);
-    add(taperedBox(0.1, 0.12, 0.3, 0.11, 0.13), palette.skin, 0.325, 0.94, armStride * 1.2, -legSwing * 0.5, 0, -0.03);
-    add(headGeometry(true), palette.skin, 0, 1.7, 0);
-    add(hairCapGeometry(true), palette.hair, 0, 1.7, -0.005);
-    add(box(0.34, 0.24, 0.05), palette.hair, 0, 1.72, -0.15);
-    add(new THREE.PlaneGeometry(0.04, 0.05), 0x1c1712, -0.07, 1.71, 0.157);
-    add(new THREE.PlaneGeometry(0.04, 0.05), 0x1c1712, 0.07, 1.71, 0.157);
+    leg(-1, stride, leftFootLift, true);
+    leg(1, -stride, rightFootLift, true);
+    add(taperedPrism(0.31, 0.35, 0.25, 0.18, 0.21), palette.pants, 0, 0.825, 0, 0, -torsoTwist * 0.45);
+    add(taperedPrism(0.34, 0.46, 0.56, 0.2, 0.24), palette.shirt, 0, 1.19, 0, 0, torsoTwist);
+    add(new THREE.PlaneGeometry(0.055, 0.34), palette.accent, 0, 1.205, 0.123, 0, torsoTwist);
+    add(taperedPrism(0.19, 0.23, 0.075, 0.14, 0.16), palette.accent, 0, 1.465, 0, 0, torsoTwist);
+    addSegment(0.105, 0.095, [0, 1.455, 0], [0, 1.585, 0], palette.skin);
+
+    const arm = (side: -1 | 1, swing: number): void => {
+      const shoulder: Vec3Tuple = [side * 0.235, 1.415, 0];
+      const elbow: Vec3Tuple = [side * 0.282, 1.165, swing * 0.58 - 0.012];
+      const wrist: Vec3Tuple = [side * 0.252, 0.955, swing * 1.04 - 0.018];
+      const fingertip: Vec3Tuple = [side * 0.242, 0.885, swing * 1.08 - 0.005];
+      addSegment(0.115, 0.095, shoulder, elbow, palette.shirt);
+      addSegment(0.09, 0.071, elbow, wrist, palette.skin);
+      addSegment(0.071, 0.062, wrist, fingertip, palette.skin, 5);
+    };
+    arm(-1, -armStride);
+    arm(1, armStride);
+    addHeadParts(parts, palette, options, 1.71, 0, torsoTwist * 0.35);
     return;
   }
 
-  add(taperedBox(0.15, 0.18, 0.72, 0.16, 0.19), palette.pants, -0.11, 0.37, stride, -legSwing);
-  add(taperedBox(0.15, 0.18, 0.72, 0.16, 0.19), palette.pants, 0.11, 0.37, -stride, legSwing);
-  add(box(0.42, 0.2, 0.24), palette.pants, 0, 0.82, 0);
-  add(taperedBox(0.42, 0.5, 0.6, 0.23, 0.27), palette.shirt, 0, 1.17, 0);
-  add(box(0.15, 0.58, 0.17), palette.shirt, -0.315, 1.12, -armStride, legSwing * 0.5, 0, 0.04);
-  add(box(0.15, 0.58, 0.17), palette.shirt, 0.315, 1.12, armStride, -legSwing * 0.5, 0, -0.04);
-  add(box(0.32, 0.34, 0.3), palette.skin, 0, 1.7, 0);
-  add(box(0.34, 0.11, 0.32), palette.hair, 0, 1.83, -0.01);
+  leg(-1, stride, 0, false);
+  leg(1, -stride, 0, false);
+  add(taperedPrism(0.32, 0.36, 0.24, 0.18, 0.21), palette.pants, 0, 0.82, 0);
+  add(taperedPrism(0.35, 0.47, 0.58, 0.2, 0.24), palette.shirt, 0, 1.18, 0);
+  addSegment(0.13, 0.095, [-0.235, 1.4, 0], [-0.25, 0.93, -armStride], palette.shirt);
+  addSegment(0.13, 0.095, [0.235, 1.4, 0], [0.25, 0.93, armStride], palette.shirt);
+  addHeadParts(parts, palette, options, 1.7);
 }
 
 function addSittingParts(
   parts: THREE.BufferGeometry[],
-  palette: HumanPalette,
+  palette: HumanPalette & { variant?: number },
   options: HumanBuildOptions,
 ): void {
   const paint = (hex: number) => options.overrideColor ?? hex;
@@ -294,28 +423,58 @@ function addSittingParts(
   ) => {
     parts.push(part(geometry, paint(hex), x, y, z, rx, ry, rz));
   };
+  const addSegment = (
+    widthAtStart: number,
+    widthAtEnd: number,
+    start: Vec3Tuple,
+    end: Vec3Tuple,
+    hex: number,
+    radialSegments = 6,
+  ) => {
+    parts.push(segmentPart(widthAtStart, widthAtEnd, widthAtStart, widthAtEnd, start, end, paint(hex), radialSegments));
+  };
 
-  add(box(0.15, 0.38, 0.16), palette.pants, -0.11, 0.19, 0.43);
-  add(box(0.15, 0.38, 0.16), palette.pants, 0.11, 0.19, 0.43);
-  add(box(0.16, 0.16, 0.48), palette.pants, -0.11, 0.43, 0.2);
-  add(box(0.16, 0.16, 0.48), palette.pants, 0.11, 0.43, 0.2);
-  add(box(0.42, 0.18, 0.24), palette.pants, 0, 0.49, 0);
-  add(taperedBox(0.42, 0.5, 0.56, 0.23, 0.27), palette.shirt, 0, 0.84, 0);
-  add(box(0.15, 0.42, 0.17), palette.shirt, -0.315, 0.78, 0.04, -0.12, 0, 0.04);
-  add(box(0.15, 0.42, 0.17), palette.shirt, 0.315, 0.78, 0.04, -0.12, 0, -0.04);
-  add(headGeometry(options.detail), palette.skin, 0, 1.34, 0);
-  add(hairCapGeometry(options.detail), palette.hair, 0, options.detail ? 1.34 : 1.48, -0.01);
+  if (!options.detail) {
+    add(box(0.15, 0.38, 0.16), palette.pants, -0.11, 0.19, 0.43);
+    add(box(0.15, 0.38, 0.16), palette.pants, 0.11, 0.19, 0.43);
+    add(box(0.16, 0.16, 0.48), palette.pants, -0.11, 0.43, 0.2);
+    add(box(0.16, 0.16, 0.48), palette.pants, 0.11, 0.43, 0.2);
+    add(box(0.42, 0.18, 0.24), palette.pants, 0, 0.49, 0);
+    add(taperedPrism(0.4, 0.48, 0.56, 0.22, 0.26), palette.shirt, 0, 0.84, 0);
+    add(box(0.15, 0.42, 0.17), palette.shirt, -0.315, 0.78, 0.04, -0.12, 0, 0.04);
+    add(box(0.15, 0.42, 0.17), palette.shirt, 0.315, 0.78, 0.04, -0.12, 0, -0.04);
+    addHeadParts(parts, palette, options, 1.34);
+    return;
+  }
 
-  if (!options.detail) return;
-  add(box(0.18, 0.09, 0.28), palette.shoes, -0.11, 0.045, 0.53);
-  add(box(0.18, 0.09, 0.28), palette.shoes, 0.11, 0.045, 0.53);
-  add(box(0.28, 0.07, 0.27), palette.accent, 0, 1.1, 0.005);
-  add(box(0.13, 0.12, 0.13), palette.skin, 0, 1.15, 0);
-  add(box(0.12, 0.24, 0.13), palette.skin, -0.325, 0.57, 0.15, -0.35);
-  add(box(0.12, 0.24, 0.13), palette.skin, 0.325, 0.57, 0.15, -0.35);
-  add(box(0.34, 0.2, 0.05), palette.hair, 0, 1.34, -0.15);
-  add(new THREE.PlaneGeometry(0.04, 0.05), 0x1c1712, -0.07, 1.35, 0.157);
-  add(new THREE.PlaneGeometry(0.04, 0.05), 0x1c1712, 0.07, 1.35, 0.157);
+  const seatedLeg = (side: -1 | 1): void => {
+    const hip: Vec3Tuple = [side * 0.105, 0.52, 0.02];
+    const knee: Vec3Tuple = [side * 0.11, 0.46, 0.39];
+    const ankle: Vec3Tuple = [side * 0.112, 0.11, 0.49];
+    addSegment(0.15, 0.125, hip, knee, palette.pants);
+    addSegment(0.12, 0.09, knee, ankle, palette.pants);
+    add(shoeGeometry(), palette.shoes, side * 0.112, 0.045, 0.55, 0.02, side * 0.035);
+  };
+  seatedLeg(-1);
+  seatedLeg(1);
+  add(taperedPrism(0.32, 0.36, 0.2, 0.18, 0.21), palette.pants, 0, 0.5, 0);
+  add(taperedPrism(0.34, 0.46, 0.55, 0.2, 0.24), palette.shirt, 0, 0.85, 0);
+  add(new THREE.PlaneGeometry(0.055, 0.3), palette.accent, 0, 0.86, 0.123);
+  add(taperedPrism(0.19, 0.23, 0.07, 0.14, 0.16), palette.accent, 0, 1.105, 0.005);
+  addSegment(0.105, 0.095, [0, 1.1, 0], [0, 1.22, 0], palette.skin);
+
+  const seatedArm = (side: -1 | 1): void => {
+    const shoulder: Vec3Tuple = [side * 0.235, 1.04, 0.01];
+    const elbow: Vec3Tuple = [side * 0.278, 0.82, 0.08];
+    const wrist: Vec3Tuple = [side * 0.235, 0.63, 0.22];
+    const fingertip: Vec3Tuple = [side * 0.22, 0.59, 0.29];
+    addSegment(0.11, 0.092, shoulder, elbow, palette.shirt);
+    addSegment(0.087, 0.07, elbow, wrist, palette.skin);
+    addSegment(0.07, 0.06, wrist, fingertip, palette.skin, 5);
+  };
+  seatedArm(-1);
+  seatedArm(1);
+  addHeadParts(parts, palette, options, 1.34);
 }
 
 function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, options: HumanBuildOptions): THREE.BufferGeometry {
