@@ -126,4 +126,26 @@ describe("NPC stride motion polish", () => {
     expect(object.rotation.x).toBe(0);
     expect(object.rotation.z).toBe(0);
   });
+
+  it("poses sitters on the ground with forward legs instead of an invisible-chair seat", () => {
+    const npc = movingNpc({ kind: "sitter", speed: 0, activity: "sitting" });
+    const object = createNpcObject(npc);
+    const detail = detailMesh(object);
+    detail.geometry.computeBoundingBox();
+    const detailBounds = detail.geometry.boundingBox!;
+    expect(detailBounds.min.y).toBeGreaterThanOrEqual(-0.001);
+    expect(detailBounds.max.y).toBeGreaterThan(1.15);
+    expect(detailBounds.max.y).toBeLessThan(1.45);
+    expect(detailBounds.max.z).toBeGreaterThan(0.7);
+
+    const silhouette = object.getObjectByName("npc-silhouette");
+    expect(silhouette).toBeInstanceOf(THREE.Mesh);
+    const silhouetteGeometry = (silhouette as THREE.Mesh).geometry;
+    silhouetteGeometry.computeBoundingBox();
+    const silhouetteBounds = silhouetteGeometry.boundingBox!;
+    expect(silhouetteBounds.max.y).toBeGreaterThan(1.1);
+    expect(silhouetteBounds.max.y).toBeLessThan(1.45);
+    expect(silhouetteBounds.max.z).toBeGreaterThan(0.65);
+    expect(meshAndMaterialCounts(object)).toEqual({ meshes: 2, materials: 1 });
+  });
 });

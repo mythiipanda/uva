@@ -36,6 +36,7 @@ interface InternalNpc extends NpcState {
   pathDirection?: 1 | -1;
   pathLateral?: number;
   plazaId?: string;
+  ambientSlotId?: string;
 }
 
 interface FrisbeeGroup {
@@ -200,6 +201,74 @@ const FOREGROUND_CIRCULATION_RADIUS = 15;
 const MAX_PER_SURFACE_IN_WALKING_SCALE = 2;
 const MAX_FOREGROUND_WALKERS = 3;
 const SAME_DIRECTION_SPACING = 7;
+// Static ambient groups enter inside the cull bubble with enough margin that a
+// member at the edge of the group cannot be culled on the same frame and then
+// respawned repeatedly while the player stands near the bubble boundary.
+const STATIC_AMBIENT_SPAWN_MARGIN = 12;
+
+interface LawnAxisCompositionSlot {
+  t: number;
+  l: number;
+}
+
+/**
+ * Authored Lawn-life slots in axis coordinates. They sit inside validated
+ * grass panels, in three widely separated pairs rather than as a uniform random
+ * scatter: one north pair visible along the Rotunda-facing axis, one laterally
+ * separated pair just south of the central crossing, and one south-Lawn pair.
+ * The fixed slots are composition, not added population; the seeded walker
+ * cohort remains dynamic.
+ */
+const LAWN_SITTER_SLOTS: readonly LawnAxisCompositionSlot[] = [
+  { t: 145, l: -15 },
+  { t: 147, l: -12 },
+  { t: 183, l: 13 },
+  { t: 183, l: 17 },
+  { t: 260, l: -15 },
+  { t: 263, l: -12 },
+];
+
+/** Open northern-panel Lawn grass used by the existing two-person frisbee activity. */
+const LAWN_FRISBEE_CENTER_SLOT: LawnAxisCompositionSlot = { t: 134, l: 0 };
+
+interface SocialClusterDefinition {
+  id: string;
+  supportPathId: string;
+  center: Vec2;
+  members: readonly Vec2[];
+}
+
+/**
+ * Small standing conversation clusters reusing the existing singer/standing
+ * NPC capacity. The support-path gate keeps these production-composed slots
+ * out of sparse synthetic test worlds; each position is beside a validated
+ * pedestrian corridor rather than in a building or a walking lane center.
+ */
+const SOCIAL_CLUSTER_DEFINITIONS: readonly SocialClusterDefinition[] = [
+  {
+    id: "rotunda-colonnade-edge",
+    supportPathId: "w267801599",
+    center: [1.5, 60.9],
+    members: [
+      [1.2, 62.8],
+      [-0.4, 60.8],
+      [2.4, 59.2],
+    ],
+  },
+  {
+    id: "commerce-green-edge",
+    supportPathId: "w273582966",
+    center: [45.75, 304.45],
+    members: [
+      [44.95, 303.65],
+      [46.55, 305.25],
+    ],
+  },
+];
+
+function headingToward(x: number, z: number, targetX: number, targetZ: number): number {
+  return Math.atan2(targetX - x, targetZ - z);
+}
 
 function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; radius: number }) {
   const landmark = world.landmarks.find((l) => l.id === id);
@@ -207,10 +276,10 @@ function anchor(world: GameplayWorld, id: string, fallback: { position: Vec2; ra
 }
 
 /**
- * Ambient student life: walkers, Lawn sitters, a frisbee pair, an a cappella
- * cluster, a shuttle loop, and other ordinary Grounds routines. Spawns and
- * culls around the player; all movement is pure simulation with no rendering
- * dependency.
+ * Ambient student life: walkers, Lawn sitters, a frisbee pair, small
+ * standing social clusters, a shuttle loop, and other ordinary Grounds
+ * routines. Spawns and culls around the player; all movement is pure
+ * simulation with no rendering dependency.
  */
 export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions = {}): NpcSystem {
   const rng = options.rng ?? createSeededRng(1819);
@@ -229,6 +298,13 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   const cabell = anchor(world, "old-cabell-hall", CABELL_FALLBACK);
   const pedestrianNetwork = createPedestrianNetwork(world);
   const lawnAmbientZone = createLawnAmbientZone(world);
+  const composedLawnSlots =
+    lawnAmbientZone !== null &&
+    lawnAmbientZone.maxT - lawnAmbientZone.minT > 250 &&
+    lawnAmbientZone.maxL - lawnAmbientZone.minL > 45;
+  const socialClusters = SOCIAL_CLUSTER_DEFINITIONS.filter((cluster) =>
+    world.lines?.some((line) => line.id === cluster.supportPathId),
+  );
 
   const walkTargets: Vec2[] = [
     ...world.landmarks.map((l) => l.position),
@@ -629,6 +705,29 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function spawnSitters(ctx: NpcContext): void {
+    if (lawnAmbientZone && composedLawnSlots) {
+      // Static Lawn life is a stable world composition. Admit each authored
+      // slot only while it is inside the existing spawn/cull bubble; because
+      // the bubble is substantially larger than the humanoid hide distance,
+      // ordinary walking never manufactures a visible pop-in. Slot identity
+      // also prevents the prior far-end cull/respawn churn within one Lawn visit.
+      const occupiedSlots = new Set<string>();
+      for (const npc of npcs) {
+        if (npc.kind === "sitter" && npc.ambientSlotId !== undefined) occupiedSlots.add(npc.ambientSlotId);
+      }
+      for (const [index, slot] of LAWN_SITTER_SLOTS.entries()) {
+        const slotId = `lawn-sitter-${index}`;
+        if (occupiedSlots.has(slotId)) continue;
+        const point = axisPoint(lawnAmbientZone.axis, slot.t, slot.l);
+        if (!nearPlayer(point, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
+        const partner = LAWN_SITTER_SLOTS[index % 2 === 0 ? index + 1 : index - 1]!;
+        const partnerPoint = axisPoint(lawnAmbientZone.axis, partner.t, partner.l);
+        const npc = makeNpc("sitter", point[0], point[1], headingToward(point[0], point[1], partnerPoint[0], partnerPoint[1]), 0, "sitting");
+        npc.ambientSlotId = slotId;
+      }
+      return;
+    }
+
     if (!nearPlayer(lawn.position, ctx, cullRadius)) return;
     const existing = npcs.filter((n) => n.kind === "sitter").length;
     for (let i = existing; i < SITTER_COUNT; i += 1) {
@@ -647,8 +746,25 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function spawnFrisbee(ctx: NpcContext): void {
-    if (frisbeeGroups.length > 0 || !nearPlayer(lawn.position, ctx, cullRadius)) return;
+    if (frisbeeGroups.length > 0) return;
     const groupId = `frisbee-${nextId}`;
+    if (lawnAmbientZone && composedLawnSlots) {
+      const center = axisPoint(lawnAmbientZone.axis, LAWN_FRISBEE_CENTER_SLOT.t, LAWN_FRISBEE_CENTER_SLOT.l);
+      if (!nearPlayer(center, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) return;
+      const axis = lawnAmbientZone.axis;
+      const throwerX = center[0] - axis.dx * 9;
+      const throwerZ = center[1] - axis.dz * 9;
+      const catcherX = center[0] + axis.dx * 9;
+      const catcherZ = center[1] + axis.dz * 9;
+      if (!lawnAmbientSegmentClear(lawnAmbientZone, throwerX, throwerZ, catcherX, catcherZ)) return;
+      const throwerHeading = Math.atan2(axis.dx, axis.dz);
+      const thrower = makeNpc("frisbee", throwerX, throwerZ, throwerHeading, 0, "playing", groupId);
+      const catcher = makeNpc("frisbee", catcherX, catcherZ, throwerHeading + Math.PI, 0, "playing", groupId);
+      frisbeeGroups.push({ groupId, thrower, catcher, t: rng(), direction: 1 });
+      discs.push({ id: `disc-${groupId}`, x: throwerX, z: throwerZ, y: 1.4, groupId });
+      return;
+    }
+    if (!nearPlayer(lawn.position, ctx, cullRadius)) return;
     if (lawnAmbientZone) {
       for (let attempt = 0; attempt < 32; attempt += 1) {
         const center = sampleLawnAmbientPoint(lawnAmbientZone, rng);
@@ -677,6 +793,31 @@ export function createNpcSystem(world: GameplayWorld, options: NpcSystemOptions 
   }
 
   function spawnSingers(ctx: NpcContext): void {
+    if (socialClusters.length > 0) {
+      const occupiedSlots = new Set<string>();
+      for (const npc of npcs) {
+        if (npc.kind === "singer" && npc.ambientSlotId !== undefined) occupiedSlots.add(npc.ambientSlotId);
+      }
+      for (const cluster of socialClusters) {
+        if (!nearPlayer(cluster.center, ctx, cullRadius - STATIC_AMBIENT_SPAWN_MARGIN)) continue;
+        for (const [index, member] of cluster.members.entries()) {
+          const slotId = `${cluster.id}-${index}`;
+          if (occupiedSlots.has(slotId)) continue;
+          const npc = makeNpc(
+            "singer",
+            member[0],
+            member[1],
+            headingToward(member[0], member[1], cluster.center[0], cluster.center[1]),
+            0,
+            "singing",
+            cluster.id,
+          );
+          npc.ambientSlotId = slotId;
+        }
+      }
+      return;
+    }
+
     if (!nearPlayer(cabell.position, ctx, cullRadius)) return;
     if (npcs.some((n) => n.kind === "singer")) return;
     const groupId = `singers-${nextId}`;

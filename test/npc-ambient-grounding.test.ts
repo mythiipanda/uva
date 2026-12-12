@@ -174,6 +174,110 @@ describe("pedestrian surface constraints", () => {
     const dz = catcher.z - thrower.z;
     expect(dx * axis.dx + dz * axis.dz).toBeCloseTo(18, 5);
     expect(Math.abs(dx * axis.dz - dz * axis.dx)).toBeLessThan(0.0001);
+
+    const meanFrisbeeT = (axisCoords(axis, thrower.x, thrower.z).t + axisCoords(axis, catcher.x, catcher.z).t) / 2;
+    const meanFrisbeeL = (axisCoords(axis, thrower.x, thrower.z).l + axisCoords(axis, catcher.x, catcher.z).l) / 2;
+    expect(meanFrisbeeT).toBeCloseTo(134, 5);
+    expect(meanFrisbeeL).toBeCloseTo(0, 5);
+  });
+
+  it("uses stable paired Lawn sitting slots instead of random isolated scatter or respawn churn", () => {
+    const world = worldJson as unknown as WorldSnapshot;
+    const axis = lawnAxis(world)!;
+    const npcs = createNpcSystem(world, { rng: createSeededRng(1819) });
+    const ctx = { playerX: -66.114, playerZ: 156.073, clock: { hourOfDay: 12, season: "autumn" as const } };
+    npcs.update(0, ctx);
+    const sitters = npcs.npcs.filter((npc) => npc.kind === "sitter");
+    expect(sitters).toHaveLength(6);
+
+    const expectedSlots = [
+      [145, -15],
+      [147, -12],
+      [183, 13],
+      [183, 17],
+      [260, -15],
+      [263, -12],
+    ] as const;
+    for (const [index, npc] of sitters.entries()) {
+      const coords = axisCoords(axis, npc.x, npc.z);
+      expect(coords.t, `sitter ${index} axis t`).toBeCloseTo(expectedSlots[index]![0], 5);
+      expect(coords.l, `sitter ${index} axis l`).toBeCloseTo(expectedSlots[index]![1], 5);
+    }
+    for (const pairStart of [0, 2, 4]) {
+      const first = sitters[pairStart]!;
+      const second = sitters[pairStart + 1]!;
+      const separation = Math.hypot(first.x - second.x, first.z - second.z);
+      expect(separation).toBeGreaterThan(2.5);
+      expect(separation).toBeLessThan(5);
+    }
+
+    // In the fixed close-Lawn proof view the crossing pair must separate
+    // horizontally instead of nesting along the camera ray as a single totem.
+    const view = { x: -66.114, z: 156.073, yaw: -2.356194 };
+    const forwardX = -Math.sin(view.yaw);
+    const forwardZ = -Math.cos(view.yaw);
+    const signedAngle = (npc: { x: number; z: number }): number => {
+      const dx = npc.x - view.x;
+      const dz = npc.z - view.z;
+      return Math.atan2(forwardX * dz - forwardZ * dx, forwardX * dx + forwardZ * dz) * 180 / Math.PI;
+    };
+    expect(Math.abs(signedAngle(sitters[2]!) - signedAngle(sitters[3]!))).toBeGreaterThan(5);
+
+    const beforeIds = npcs.npcs.filter((npc) => npc.kind === "sitter" || npc.kind === "frisbee").map((npc) => npc.id);
+    stepSystem(npcs, 350, 1 / 10, ctx);
+    const afterIds = npcs.npcs.filter((npc) => npc.kind === "sitter" || npc.kind === "frisbee").map((npc) => npc.id);
+    expect(afterIds).toEqual(beforeIds);
+  });
+
+  it("places the fixed small standing clusters on collision-free corridor-edge composition slots", () => {
+    const world = worldJson as unknown as WorldSnapshot;
+    const collision = createCollisionSystem(world);
+    const terrain = createTerrainSampler(world.terrain);
+
+    const rotundaNpcs = createNpcSystem(world, { rng: createSeededRng(1819) });
+    rotundaNpcs.update(0, npcCtx(-17.121, 64.196));
+    const rotundaCluster = rotundaNpcs.npcs.filter((npc) => npc.kind === "singer");
+    expect(rotundaCluster).toHaveLength(3);
+    for (const npc of rotundaCluster) {
+      const groundY = terrain.sampleHeight(npc.x, npc.z);
+      expect(collision.resolveCapsule(npc.x, npc.z, 0.62, groundY + 0.03, groundY + 1.95), `rotunda cluster ${npc.id}`).toHaveLength(0);
+      expect(Math.hypot(npc.x - 1.5, npc.z - 60.9)).toBeLessThan(2.1);
+    }
+    for (let index = 0; index < rotundaCluster.length; index += 1) {
+      for (const other of rotundaCluster.slice(index + 1)) {
+        const separation = Math.hypot(rotundaCluster[index]!.x - other.x, rotundaCluster[index]!.z - other.z);
+        expect(separation).toBeGreaterThan(2.4);
+        expect(separation).toBeLessThan(4.2);
+      }
+    }
+
+    const commerceNpcs = createNpcSystem(world, { rng: createSeededRng(1819) });
+    commerceNpcs.update(0, npcCtx(25, 317));
+    const commerceCluster = commerceNpcs.npcs.filter((npc) => npc.kind === "singer");
+    expect(commerceCluster).toHaveLength(2);
+    for (const npc of commerceCluster) {
+      const groundY = terrain.sampleHeight(npc.x, npc.z);
+      expect(collision.resolveCapsule(npc.x, npc.z, 0.62, groundY + 0.03, groundY + 1.95), `commerce cluster ${npc.id}`).toHaveLength(0);
+    }
+    const commerceSeparation = Math.hypot(commerceCluster[0]!.x - commerceCluster[1]!.x, commerceCluster[0]!.z - commerceCluster[1]!.z);
+    expect(commerceSeparation).toBeGreaterThan(2);
+    expect(commerceSeparation).toBeLessThan(2.5);
+
+    const signedAngleFrom = (view: { x: number; z: number; yaw: number }, npc: { x: number; z: number }): number => {
+      const forwardX = -Math.sin(view.yaw);
+      const forwardZ = -Math.cos(view.yaw);
+      const dx = npc.x - view.x;
+      const dz = npc.z - view.z;
+      return Math.atan2(forwardX * dz - forwardZ * dx, forwardX * dx + forwardZ * dz) * 180 / Math.PI;
+    };
+    const rotundaView = { x: -17.121, z: 64.196, yaw: -1.308997 };
+    for (let index = 0; index < rotundaCluster.length; index += 1) {
+      for (const other of rotundaCluster.slice(index + 1)) {
+        expect(Math.abs(signedAngleFrom(rotundaView, rotundaCluster[index]!) - signedAngleFrom(rotundaView, other))).toBeGreaterThan(2);
+      }
+    }
+    const commerceView = { x: 25, z: 317, yaw: -1.123479 };
+    expect(Math.abs(signedAngleFrom(commerceView, commerceCluster[0]!) - signedAngleFrom(commerceView, commerceCluster[1]!))).toBeGreaterThan(4);
   });
 });
 

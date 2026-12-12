@@ -25,6 +25,7 @@ interface ProofView {
 
 const VIEWS: ProofView[] = [
   { id: "rotunda-east-colonnade-life", x: -17.121, z: 64.196, yaw: -1.308997 },
+  { id: "lawn-axis-north-to-rotunda", x: -66.114, z: 156.073, yaw: -0.40151 },
   { id: "lawn-crossing-corridor", x: -66.114, z: 156.073, yaw: -2.356194 },
   { id: "commerce-cobb-actual-walk", x: 25, z: 317, yaw: -1.123479 },
   { id: "new-cabell-west-circulation", x: -204, z: 345, yaw: 0.587393 },
@@ -83,7 +84,7 @@ function exactCapture(view: ProofView, current: InternalWalker[], simulationTime
 
 function measureContinuousBrowserOrder(seed: number) {
   // Logical cohort history deliberately matches the browser proof: one system,
-  // normal initial spawn, then the five proof teleports in order with no NPC
+  // normal initial spawn, then the six proof teleports in order with no NPC
   // reset. Fixed 10Hz timing is an approximation, not claimed bit-equivalence
   // to nondeterministic browser rAF/load timing.
   const system = createNpcSystem(world, { rng: createSeededRng(seed) });
@@ -229,7 +230,7 @@ describe("NPC live-proof attribution instrumentation model", () => {
       expect(measured.finalTotal, `seed ${seed} final cohort remains populated`).toBeGreaterThan(0);
       expect(measured.finiteViolations, `seed ${seed} finite walker state`).toBe(0);
       expect(measured.rows.map((row) => row.view.id)).toEqual(VIEWS.map((view) => view.id));
-      expect(measured.simulationTimeSeconds).toBeCloseTo(177.5, 5);
+      expect(measured.simulationTimeSeconds).toBeCloseTo(212.5, 5);
 
       for (const row of measured.rows) {
         expect(Object.keys(row.exactCaptures).sort(), `${row.view.id} exact capture keys`).toEqual(["t05", "t20", "t35"]);

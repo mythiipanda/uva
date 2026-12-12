@@ -435,46 +435,49 @@ function addSittingParts(
   };
 
   if (!options.detail) {
-    add(box(0.15, 0.38, 0.16), palette.pants, -0.11, 0.19, 0.43);
-    add(box(0.15, 0.38, 0.16), palette.pants, 0.11, 0.19, 0.43);
-    add(box(0.16, 0.16, 0.48), palette.pants, -0.11, 0.43, 0.2);
-    add(box(0.16, 0.16, 0.48), palette.pants, 0.11, 0.43, 0.2);
-    add(box(0.42, 0.18, 0.24), palette.pants, 0, 0.49, 0);
-    add(taperedPrism(0.4, 0.48, 0.56, 0.22, 0.26), palette.shirt, 0, 0.84, 0);
-    add(box(0.15, 0.42, 0.17), palette.shirt, -0.315, 0.78, 0.04, -0.12, 0, 0.04);
-    add(box(0.15, 0.42, 0.17), palette.shirt, 0.315, 0.78, 0.04, -0.12, 0, -0.04);
-    addHeadParts(parts, palette, options, 1.34);
+    add(box(0.15, 0.12, 0.52), palette.pants, -0.14, 0.075, 0.55);
+    add(box(0.15, 0.12, 0.52), palette.pants, 0.14, 0.075, 0.55);
+    add(box(0.16, 0.15, 0.44), palette.pants, -0.12, 0.16, 0.25);
+    add(box(0.16, 0.15, 0.44), palette.pants, 0.12, 0.16, 0.25);
+    add(box(0.42, 0.2, 0.24), palette.pants, 0, 0.22, 0);
+    add(taperedPrism(0.4, 0.48, 0.56, 0.22, 0.26), palette.shirt, 0, 0.59, 0);
+    add(box(0.15, 0.42, 0.17), palette.shirt, -0.315, 0.53, 0.08, -0.12, 0, 0.04);
+    add(box(0.15, 0.42, 0.17), palette.shirt, 0.315, 0.53, 0.08, -0.12, 0, -0.04);
+    addHeadParts(parts, palette, options, 1.09);
     return;
   }
 
+  // Ground sitting, not a chair pose: the pelvis is just above the terrain,
+  // both legs extend forward along the grass with a small outward separation,
+  // and the hands fall toward the shins instead of armrests.
   const seatedLeg = (side: -1 | 1): void => {
-    const hip: Vec3Tuple = [side * 0.105, 0.52, 0.02];
-    const knee: Vec3Tuple = [side * 0.11, 0.46, 0.39];
-    const ankle: Vec3Tuple = [side * 0.112, 0.11, 0.49];
+    const hip: Vec3Tuple = [side * 0.105, 0.22, 0.02];
+    const knee: Vec3Tuple = [side * 0.14, 0.16, 0.36];
+    const ankle: Vec3Tuple = [side * 0.16, 0.075, 0.68];
     addSegment(0.15, 0.125, hip, knee, palette.pants);
     addSegment(0.12, 0.09, knee, ankle, palette.pants);
-    add(shoeGeometry(), palette.shoes, side * 0.112, 0.045, 0.55, 0.02, side * 0.035);
+    add(shoeGeometry(), palette.shoes, side * 0.16, 0.045, 0.75, 0.02, side * 0.035);
   };
   seatedLeg(-1);
   seatedLeg(1);
-  add(taperedPrism(0.32, 0.36, 0.2, 0.18, 0.21), palette.pants, 0, 0.5, 0);
-  add(taperedPrism(0.34, 0.46, 0.55, 0.2, 0.24), palette.shirt, 0, 0.85, 0);
-  add(new THREE.PlaneGeometry(0.055, 0.3), palette.accent, 0, 0.86, 0.123);
-  add(taperedPrism(0.19, 0.23, 0.07, 0.14, 0.16), palette.accent, 0, 1.105, 0.005);
-  addSegment(0.105, 0.095, [0, 1.1, 0], [0, 1.22, 0], palette.skin);
+  add(taperedPrism(0.32, 0.36, 0.24, 0.18, 0.21), palette.pants, 0, 0.22, 0);
+  add(taperedPrism(0.34, 0.46, 0.55, 0.2, 0.24), palette.shirt, 0, 0.59, 0);
+  add(new THREE.PlaneGeometry(0.055, 0.3), palette.accent, 0, 0.6, 0.123);
+  add(taperedPrism(0.19, 0.23, 0.07, 0.14, 0.16), palette.accent, 0, 0.845, 0.005);
+  addSegment(0.105, 0.095, [0, 0.84, 0], [0, 0.96, 0], palette.skin);
 
   const seatedArm = (side: -1 | 1): void => {
-    const shoulder: Vec3Tuple = [side * 0.235, 1.04, 0.01];
-    const elbow: Vec3Tuple = [side * 0.278, 0.82, 0.08];
-    const wrist: Vec3Tuple = [side * 0.235, 0.63, 0.22];
-    const fingertip: Vec3Tuple = [side * 0.22, 0.59, 0.29];
+    const shoulder: Vec3Tuple = [side * 0.235, 0.79, 0.01];
+    const elbow: Vec3Tuple = [side * 0.278, 0.55, 0.1];
+    const wrist: Vec3Tuple = [side * 0.22, 0.27, 0.3];
+    const fingertip: Vec3Tuple = [side * 0.2, 0.2, 0.43];
     addSegment(0.11, 0.092, shoulder, elbow, palette.shirt);
     addSegment(0.087, 0.07, elbow, wrist, palette.skin);
     addSegment(0.07, 0.06, wrist, fingertip, palette.skin, 5);
   };
   seatedArm(-1);
   seatedArm(1);
-  addHeadParts(parts, palette, options, 1.34);
+  addHeadParts(parts, palette, options, 1.09);
 }
 
 function buildHumanGeometry(pose: HumanPose, palette: HumanPalette, options: HumanBuildOptions): THREE.BufferGeometry {
