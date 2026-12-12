@@ -132,11 +132,11 @@ costProbeCover.updateView(turfCostView.x, turfCostView.z);
 const isolatedTurfCost = {
   measuredAtView: turfCostView.id,
   staticEntries: costProbeCover.stats.staticEntries,
-  nearEntries: costProbeCover.stats.nearEntries,
+  nearEntries: 0,
   carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
   staticTriangles: costProbeCover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  nearTriangles: costProbeCover.stats.nearEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  drawCalls: 2,
+  nearTriangles: 0,
+  drawCalls: 1,
 };
 costProbeCover.dispose();
 

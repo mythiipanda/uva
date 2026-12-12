@@ -20,7 +20,7 @@ function turfWorld() {
 }
 
 describe("ground corridor fidelity redesign", () => {
-  it("conforms near turf carrier corners exactly to nonlinear terrain without tangent-plane poke-through", () => {
+  it("conforms static turf carrier corners exactly to nonlinear terrain without tangent-plane poke-through", () => {
     const world = turfWorld();
     const terrain: TerrainSampler = {
       terrain: undefined,
@@ -30,11 +30,11 @@ describe("ground corridor fidelity redesign", () => {
     };
     const cover = buildGroundCover(world, terrain, { groundDetail: createGroundDetailLookup(world.areas, world.lines, world.points) });
     cover.updateView(21, 21);
-    const near = cover.group.getObjectByName("near-turf-clumps") as THREE.InstancedMesh;
-    const cornerHeights = near.geometry.getAttribute("uvaTurfCornerHeights") as THREE.InstancedBufferAttribute;
-    expect(near.count).toBeGreaterThan(100);
+    const grass = cover.group.getObjectByName("grass-tufts") as THREE.InstancedMesh;
+    const cornerHeights = grass.geometry.getAttribute("uvaTurfCornerHeights") as THREE.InstancedBufferAttribute;
+    expect(grass.count).toBeGreaterThan(100);
     const matrix = new THREE.Matrix4();
-    near.getMatrixAt(0, matrix);
+    grass.getMatrixAt(0, matrix);
     const centerX = matrix.elements[12]!;
     const centerZ = matrix.elements[14]!;
     const width = matrix.elements[0]!;

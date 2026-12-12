@@ -1,5 +1,5 @@
 import { chromium } from "@playwright/test";
-import { mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { axisPoint, lawnAxis } from "../src/game/world/lawn.ts";
@@ -7,41 +7,81 @@ import { createCollisionSystem } from "../src/game/world/collision.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { createGroundDetailLookup } from "../src/game/world/ground-detail.ts";
 import { buildGroundCover, TURF_CLUMP_TRIANGLE_COUNT } from "../src/game/world/groundCover.ts";
+import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, UVA_PROOF_HIDE_NPCS_QUERY_PARAM } from "../src/lib/interface.ts";
 
 const PROOF_LOCK_DIR = "/tmp/uva-browser-proof.lock";
-const PROOF_LOCK_OWNER = "groundcover-realism-v1";
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const HEAVY_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
+const PROOF_LOCK_OWNER = "r1turfsub1-near-removal";
+const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
+const VIEWPORT = { width: 1280, height: 800 };
+const FIRSTSCREEN = {
+  x: -61.56,
+  z: 144.46,
+  yaw: -0.35009,
+  cameraPosition: [-63.092728, 1.6166, 149.64906],
+  cameraQuaternion: [0, -0.17415245, 0, 0.9847187],
+};
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
-function acquireBrowserProofLock() {
+function round(value, digits = 5) {
+  return value === null || value === undefined || !Number.isFinite(value) ? null : Number(value.toFixed(digits));
+}
+function mean(values) {
+  return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+function percentile(values, fraction) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? null;
+}
+async function acquireLock(lockDir, owner) {
+  const started = Date.now();
   for (;;) {
     try {
-      mkdirSync(PROOF_LOCK_DIR);
-      writeFileSync(path.join(PROOF_LOCK_DIR, "owner"), PROOF_LOCK_OWNER);
+      mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, "owner"), owner, "utf8");
       return;
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
-      sleepSync(500);
+      if (Date.now() - started > 10 * 60 * 1000) {
+        const holder = existsSync(path.join(lockDir, "owner")) ? readFileSync(path.join(lockDir, "owner"), "utf8") : "unknown";
+        throw new Error(`${lockDir} busy: ${holder}`);
+      }
+      await sleep(500);
     }
   }
 }
-function releaseBrowserProofLock() {
+function releaseLock(lockDir, owner) {
   try {
-    if (readFileSync(path.join(PROOF_LOCK_DIR, "owner"), "utf8") !== PROOF_LOCK_OWNER) return;
-    rmSync(path.join(PROOF_LOCK_DIR, "owner"));
-    rmdirSync(PROOF_LOCK_DIR);
+    if (!existsSync(path.join(lockDir, "owner"))) return;
+    if (readFileSync(path.join(lockDir, "owner"), "utf8").trim() !== owner) return;
+    rmSync(lockDir, { recursive: true, force: true });
   } catch {
-    // Another lane may legitimately own a replacement lock after this one is released.
+    // A replacement lock may legitimately belong to another lane after release.
   }
 }
-acquireBrowserProofLock();
-process.once("exit", releaseBrowserProofLock);
+async function acquireBrowserProofLock() {
+  await acquireLock(PROOF_LOCK_DIR, PROOF_LOCK_OWNER);
+}
+async function acquireHeavyValidationLock() {
+  await acquireLock(HEAVY_LOCK_DIR, PROOF_LOCK_OWNER);
+}
+function releaseProofLocks() {
+  releaseLock(PROOF_LOCK_DIR, PROOF_LOCK_OWNER);
+  releaseLock(HEAVY_LOCK_DIR, PROOF_LOCK_OWNER);
+}
 
 const [url, outDir, label = "after", baselineProofPath = null] = process.argv.slice(2);
 if (!url || !outDir) {
   console.error("usage: tsx scripts/proof-turf-surface.mjs <url> <out-dir> [label] [baseline-proof-json]");
   process.exit(2);
 }
+
+await acquireHeavyValidationLock();
+await acquireBrowserProofLock();
+process.once("exit", releaseProofLocks);
 
 const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/world.json"), "utf8"));
 const axis = lawnAxis(world);
@@ -54,12 +94,10 @@ function worldPoint(t, l) {
   const [x, z] = axisPoint(axis, t, l);
   return { x, z };
 }
-
 function yawToward(fromX, fromZ, toX, toZ) {
   return Math.atan2(-(toX - fromX), -(toZ - fromZ));
 }
-
-function viewDefinition(id, note, playerT, playerL, targetT, targetL, pitch, stabilityPair = false) {
+function lawnView(id, note, playerT, playerL, targetT, targetL, pitch, controlRegion) {
   const player = worldPoint(playerT, playerL);
   const target = worldPoint(targetT, targetL);
   return {
@@ -70,238 +108,138 @@ function viewDefinition(id, note, playerT, playerL, targetT, targetL, pitch, sta
     targetX: target.x,
     targetZ: target.z,
     pitch,
-    stabilityPair,
+    controlRegion,
+    stabilityPair: true,
   };
 }
 
+const upperNegativeControl = { x0: 0, y0: 0, x1: 1, y1: 0.36, label: "upper architecture/sky negative-control band" };
+const paverControl = { x0: 0.53, y0: 0.78, x1: 0.65, y1: 0.95, label: "tight continuous paver control crop; excludes adjacent turf" };
 const views = [
-  viewDefinition(
-    "central-lawn-eye-level",
-    "Central Lawn eye-level/mid-distance view: fine near fiber should settle into coherent maintained sward and subdued mowing lanes rather than flat plastic or painted stripes",
-    150,
-    -2,
-    225,
-    4,
-    -0.075,
-    true,
-  ),
-  viewDefinition(
+  {
+    id: "firstscreen-controlled",
+    note: "production-default winter/sunset high-quality firstscreen at exact PR140 spawn/camera; avatar and NPCs are proof-hidden only to control population-dependent renderer census",
+    axis: null,
+    x: FIRSTSCREEN.x,
+    z: FIRSTSCREEN.z,
+    yaw: FIRSTSCREEN.yaw,
+    targetX: null,
+    targetZ: null,
+    pitch: null,
+    firstscreen: true,
+    controlRegion: upperNegativeControl,
+    stabilityPair: false,
+  },
+  lawnView(
     "close-turf-glancing",
-    "close Lawn turf at a glancing walking angle: foreground should read as dense fine grass fiber with non-periodic clump breakup rather than sparse rice-like dashes",
+    "close Lawn turf glancing walking view comparable to the carrier audit hide-near evidence; terrain microtexture/mowing/wear/shadows must remain continuous rather than flat plastic",
     150,
     -4,
     157,
     2,
     -0.24,
-    true,
+    upperNegativeControl,
   ),
-  viewDefinition(
-    "colonnade-edge-context",
-    "east colonnade edge/context: turf detail must remain coherent beside the path and colonnade without worn edges or texture overpowering the architecture",
-    252,
-    43,
-    285,
-    18,
-    -0.085,
-    true,
+  lawnView(
+    "central-lawn-eye-level",
+    "central Lawn eye-level/mid-distance view; maintained sward and mowing response must remain coherent without carrier-aligned rectangles",
+    150,
+    -2,
+    225,
+    4,
+    -0.075,
+    upperNegativeControl,
   ),
-  {
-    id: "new-cabell-slope-control",
-    note: "New Cabell slope control from the collision-free southwest slope: distant/sloped turf should integrate into terrain color without close-carrier noise, shimmering, or a hard coverage boundary",
-    axis: null,
-    x: -196.52562195286495,
-    z: 389.14090492468534,
-    targetX: -165,
-    targetZ: 380,
-    pitch: -0.04,
-    stabilityPair: true,
-  },
   {
     id: "ordinary-grass-control",
-    note: "Brandon ordinary grass control: less-maintained turf may show slightly stronger clump/moisture variation but must remain fine fiber rather than contour noise or yellow patchwork",
+    note: "Brandon ordinary-grass control; ordinary turf ownership, moisture response, and terrain integration must not be retuned or damaged by near-carrier removal",
     axis: null,
     x: -78,
     z: 570,
     targetX: -88,
     targetZ: 590,
     pitch: -0.34,
+    controlRegion: upperNegativeControl,
+    stabilityPair: true,
+  },
+  {
+    id: "hardscape-paver-control",
+    note: "central hardscape/paver control on w267801636; path ownership, paver material, joints, and adjacent hardscape must be unchanged",
+    axis: null,
+    x: -65,
+    z: 160.62,
+    targetX: -50,
+    targetZ: 166.55,
+    pitch: -0.34,
+    controlRegion: paverControl,
     stabilityPair: true,
   },
 ];
 
-// Isolated turf-carrier cost at the close walking view. This intentionally
-// excludes leaf litter and the rest of the scene: turf uses one static and one
-// dynamic instanced draw call, each with the shared two-triangle carrier.
-const costProbeCover = buildGroundCover(world, terrain, { groundDetail: detail });
-costProbeCover.updateView(views[1].x, views[1].z);
-const isolatedTurfCost = {
-  measuredAtView: views[1].id,
-  staticEntries: costProbeCover.stats.staticEntries,
-  nearEntries: costProbeCover.stats.nearEntries,
-  carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
-  staticTriangles: costProbeCover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  nearTriangles: costProbeCover.stats.nearEntries * TURF_CLUMP_TRIANGLE_COUNT,
-  totalTurfTriangles: (costProbeCover.stats.staticEntries + costProbeCover.stats.nearEntries) * TURF_CLUMP_TRIANGLE_COUNT,
-  turfInstancedDrawCalls: 2,
-};
-costProbeCover.dispose();
+function turfCostProbe(positionByView = new Map()) {
+  const cover = buildGroundCover(world, terrain, { groundDetail: detail });
+  const rows = [];
+  for (const view of views) {
+    const probePosition = positionByView.get(view.id) ?? { x: view.x, z: view.z };
+    cover.updateView(probePosition.x, probePosition.z);
+    const grass = cover.group.getObjectByName("grass-tufts");
+    const near = cover.group.getObjectByName("near-turf-clumps");
+    const nearEntries = near?.count ?? 0;
+    const instancedAttributeBytes = near ? (
+      (near.instanceMatrix?.array.byteLength ?? 0)
+      + (near.instanceColor?.array.byteLength ?? 0)
+      + ["uvaTurfCornerHeights", "uvaTurfCornerNormalX", "uvaTurfCornerNormalY", "uvaTurfCornerNormalZ", "uvaTurfCornerWear", "uvaTurfMowingParams"]
+        .reduce((sum, name) => sum + (near.geometry.getAttribute(name)?.array.byteLength ?? 0), 0)
+    ) : 0;
+    rows.push({
+      view: view.id,
+      staticEntries: cover.stats.staticEntries,
+      nearEntries,
+      carrierTrianglesEach: TURF_CLUMP_TRIANGLE_COUNT,
+      staticTriangles: cover.stats.staticEntries * TURF_CLUMP_TRIANGLE_COUNT,
+      nearTriangles: nearEntries * TURF_CLUMP_TRIANGLE_COUNT,
+      totalTurfTriangles: (cover.stats.staticEntries + nearEntries) * TURF_CLUMP_TRIANGLE_COUNT,
+      turfInstancedDrawCalls: near ? 2 : 1,
+      nearMeshPresent: Boolean(near),
+      nearInstancedAttributeBytes: instancedAttributeBytes,
+      grassCount: grass?.count ?? 0,
+      probeCenter: probePosition,
+      probeCenterKind: positionByView.has(view.id) ? "render-camera" : "player",
+    });
+  }
+  cover.dispose();
+  return rows;
+}
+const playerCenteredIsolatedTurfCostByView = turfCostProbe();
+let isolatedTurfCostByView = playerCenteredIsolatedTurfCostByView;
 
-// Machine visual gates: local contrast/gradient are intentionally view-specific.
-// They fail the old flat green read, while the distant max-gradient guard fails
-// close-range noise that does not settle with distance. These are pixel-mechanism
-// gates only; they do not replace full-size human/parent inspection.
 const turfVisualAcceptance = {
-  "central-lawn-eye-level": { minGreenShare: 0.58, minLocalContrastMean: 0.010, minGradientMean: 0.0015, maxStabilityMeanDifference: 0.012 },
-  "close-turf-glancing": { minGreenShare: 0.75, minLocalContrastMean: 0.018, minGradientMean: 0.0030, maxStabilityMeanDifference: 0.012 },
-  "colonnade-edge-context": { minGreenShare: 0.42, minLocalContrastMean: 0.010, minGradientMean: 0.0015, maxStabilityMeanDifference: 0.012 },
-  "new-cabell-slope-control": { minLocalContrastMean: 0.007, maxGradientMean: 0.008, maxStabilityMeanDifference: 0.012 },
-  "ordinary-grass-control": { minGreenShare: 0.58, minLocalContrastMean: 0.016, minGradientMean: 0.0024, maxStabilityMeanDifference: 0.012 },
+  "firstscreen-controlled": { minGradientMean: 0.0007, minHighFrequencyResidualMean: 0.00045 },
+  "close-turf-glancing": { minGreenShare: 0.55, minGradientMean: 0.0012, minHighFrequencyResidualMean: 0.00065, maxStabilityMeanDifference: 0.012 },
+  "central-lawn-eye-level": { minGreenShare: 0.48, minGradientMean: 0.0008, minHighFrequencyResidualMean: 0.00045, maxStabilityMeanDifference: 0.012 },
+  "ordinary-grass-control": { minGreenShare: 0.45, minGradientMean: 0.0009, minHighFrequencyResidualMean: 0.0005, maxStabilityMeanDifference: 0.012 },
+  "hardscape-paver-control": { maxStabilityMeanDifference: 0.012 },
 };
-
 function evaluateTurfVisualAcceptance(result) {
   const spec = turfVisualAcceptance[result.id];
   if (!spec) return [];
   const failures = [];
   const pixels = result.pixels;
   if (spec.minGreenShare !== undefined && pixels.lowerHalfGreenShare < spec.minGreenShare) failures.push(`greenShare ${pixels.lowerHalfGreenShare} < ${spec.minGreenShare}`);
-  if (spec.minLocalContrastMean !== undefined && pixels.lowerHalfLocalContrastMean < spec.minLocalContrastMean) failures.push(`localContrastMean ${pixels.lowerHalfLocalContrastMean} < ${spec.minLocalContrastMean}`);
   if (spec.minGradientMean !== undefined && pixels.lowerHalfGradientMean < spec.minGradientMean) failures.push(`gradientMean ${pixels.lowerHalfGradientMean} < ${spec.minGradientMean}`);
-  if (spec.maxGradientMean !== undefined && pixels.lowerHalfGradientMean > spec.maxGradientMean) failures.push(`gradientMean ${pixels.lowerHalfGradientMean} > ${spec.maxGradientMean}`);
+  if (spec.minHighFrequencyResidualMean !== undefined && pixels.lowerHalfHighFrequencyResidualMean < spec.minHighFrequencyResidualMean) failures.push(`highFrequencyResidual ${pixels.lowerHalfHighFrequencyResidualMean} < ${spec.minHighFrequencyResidualMean}`);
   if (spec.maxStabilityMeanDifference !== undefined && result.stability?.comparison?.comparable && result.stability.comparison.meanAbsChannelDifference > spec.maxStabilityMeanDifference) {
     failures.push(`stabilityMeanDifference ${result.stability.comparison.meanAbsChannelDifference} > ${spec.maxStabilityMeanDifference}`);
   }
   return failures;
 }
 
-const TURF_DETAIL_COMPARISON_VIEWS = new Set([
-  "central-lawn-eye-level",
-  "close-turf-glancing",
-  "colonnade-edge-context",
-  "ordinary-grass-control",
-]);
-const TARGET_LAWN_VIEWS = new Set([
-  "central-lawn-eye-level",
-  "close-turf-glancing",
-  "colonnade-edge-context",
-]);
-
-function compareAgainstBaseline(afterViews, beforeProof) {
-  if (!beforeProof) return { comparisons: [], failures: [] };
-  const beforeById = new Map((beforeProof.views ?? []).map((view) => [view.id, view]));
-  const comparisons = [];
-  const failures = [];
-  const round = (value, digits = 5) => Number(value.toFixed(digits));
-  const beforeIsolatedCost = beforeProof.isolatedTurfCost;
-  if (!beforeIsolatedCost) {
-    failures.push("baseline isolated turf cost missing");
-  } else {
-    for (const key of ["staticEntries", "nearEntries", "staticTriangles", "nearTriangles", "totalTurfTriangles", "turfInstancedDrawCalls"]) {
-      if (beforeIsolatedCost[key] !== isolatedTurfCost[key]) failures.push(`isolated turf cost ${key} delta ${(isolatedTurfCost[key] ?? 0) - (beforeIsolatedCost[key] ?? 0)} !== 0`);
-    }
-  }
-  for (const after of afterViews) {
-    const before = beforeById.get(after.id);
-    if (!before) {
-      failures.push(`${after.id}: baseline view missing`);
-      continue;
-    }
-    const a = after.pixels;
-    const b = before.pixels;
-    const rgbDelta = a.greenMeanRgb.map((value, index) => value - (b.greenMeanRgb?.[index] ?? value));
-    const maxAbsRgbDelta = Math.max(...rgbDelta.map((value) => Math.abs(value)));
-    const hueDeltaRaw = Math.abs((a.greenCircularHueDeg ?? 0) - (b.greenCircularHueDeg ?? 0));
-    const circularHueDeltaDeg = Math.min(hueDeltaRaw, 360 - hueDeltaRaw);
-    const saturationDelta = (a.greenMeanSaturation ?? 0) - (b.greenMeanSaturation ?? 0);
-    const comparison = {
-      id: after.id,
-      residualDelta: round(a.lowerHalfHighFrequencyResidualMean - b.lowerHalfHighFrequencyResidualMean),
-      residualRatio: round(a.lowerHalfHighFrequencyResidualMean / Math.max(b.lowerHalfHighFrequencyResidualMean, 0.00001), 4),
-      closeCropHighPassRmsBefore: b.closeCropHighPassRms9px ?? null,
-      closeCropHighPassRmsAfter: a.closeCropHighPassRms9px ?? null,
-      closeCropHighPassRmsRatio: round((a.closeCropHighPassRms9px ?? 0) / Math.max(b.closeCropHighPassRms9px ?? 0, 0.00001), 4),
-      closeCropP50OverP10Before: b.closeCropLinearLumaP50OverP10 ?? null,
-      closeCropP50OverP10After: a.closeCropLinearLumaP50OverP10 ?? null,
-      closeCropP90OverP50Before: b.closeCropLinearLumaP90OverP50 ?? null,
-      closeCropP90OverP50After: a.closeCropLinearLumaP90OverP50 ?? null,
-      closeCropMaxAutocorrelationPeakAfter: a.closeCropMaxAutocorrelationPeakAfterLag4 ?? null,
-      gradientDelta: round(a.lowerHalfGradientMean - b.lowerHalfGradientMean),
-      localContrastDelta: round(a.lowerHalfLocalContrastMean - b.lowerHalfLocalContrastMean),
-      broadContrastDelta32: round(a.lowerHalfBroadContrastMean32 - b.lowerHalfBroadContrastMean32),
-      broadContrastRatio32: round(a.lowerHalfBroadContrastMean32 / Math.max(b.lowerHalfBroadContrastMean32, 0.00001), 4),
-      greenMeanRgbDelta: rgbDelta.map((value) => round(value)),
-      maxAbsGreenMeanRgbDelta: round(maxAbsRgbDelta),
-      circularHueDeltaDeg: round(circularHueDeltaDeg),
-      saturationDelta: round(saturationDelta),
-      drawCallDelta: (after.renderer?.calls ?? 0) - (before.renderer?.calls ?? 0),
-      triangleDelta: (after.renderer?.triangles ?? 0) - (before.renderer?.triangles ?? 0),
-      textureDelta: (after.renderer?.textures ?? 0) - (before.renderer?.textures ?? 0),
-      programDelta: (after.renderer?.programs ?? 0) - (before.renderer?.programs ?? 0),
-      // Ambient actors can move one two-triangle impostor across a shadow or
-      // view boundary between independent production captures. The lane cost
-      // gate remains exact through isolatedTurfCost and draw calls; whole-scene
-      // triangle comparison is bounded only after seven repeated observations
-      // per view document that the count is stable within each capture.
-      sceneTriangleNoiseTolerance: 4,
-      beforeTriangleObservations: before.renderer?.triangleObservations ?? null,
-      afterTriangleObservations: after.renderer?.triangleObservations ?? null,
-      meanFrameMsDelta: round((after.frameCost?.meanFrameMs ?? 0) - (before.frameCost?.meanFrameMs ?? 0), 4),
-      p50FrameMsDelta: round((after.frameCost?.p50FrameMs ?? 0) - (before.frameCost?.p50FrameMs ?? 0), 4),
-      p95FrameMsDelta: round((after.frameCost?.p95FrameMs ?? 0) - (before.frameCost?.p95FrameMs ?? 0), 4),
-      meanWebglRenderMsDelta: round((after.frameCost?.meanWebglRenderMs ?? 0) - (before.frameCost?.meanWebglRenderMs ?? 0), 4),
-      p50WebglRenderMsDelta: round((after.frameCost?.p50WebglRenderMs ?? 0) - (before.frameCost?.p50WebglRenderMs ?? 0), 4),
-      p95WebglRenderMsDelta: round((after.frameCost?.p95WebglRenderMs ?? 0) - (before.frameCost?.p95WebglRenderMs ?? 0), 4),
-    };
-    comparisons.push(comparison);
-    if (TURF_DETAIL_COMPARISON_VIEWS.has(after.id)) {
-      const requiredResidual = Math.max(b.lowerHalfHighFrequencyResidualMean * 1.06, b.lowerHalfHighFrequencyResidualMean + 0.0002);
-      if (a.lowerHalfHighFrequencyResidualMean < requiredResidual) {
-        failures.push(`${after.id}: high-frequency residual did not increase (${a.lowerHalfHighFrequencyResidualMean} < ${requiredResidual.toFixed(5)})`);
-      }
-    }
-    const rgbGate = TARGET_LAWN_VIEWS.has(after.id) ? 0.015 : 0.008;
-    if (maxAbsRgbDelta > rgbGate) failures.push(`${after.id}: mean green RGB shift ${maxAbsRgbDelta.toFixed(5)} > ${rgbGate}`);
-    if (TARGET_LAWN_VIEWS.has(after.id)) {
-      if (circularHueDeltaDeg > 3) failures.push(`${after.id}: circular hue shift ${circularHueDeltaDeg.toFixed(3)}deg > 3deg`);
-      if (Math.abs(saturationDelta) > 0.04) failures.push(`${after.id}: saturation shift ${saturationDelta.toFixed(5)} exceeds ±0.04`);
-    }
-    if (after.id === "close-turf-glancing") {
-      if ((a.closeCropHighPassRms9px ?? 0) < 0.08 || (a.closeCropHighPassRms9px ?? 0) > 0.22) {
-        failures.push(`${after.id}: close-crop high-pass RMS ${a.closeCropHighPassRms9px} outside 0.08-0.22`);
-      }
-      if (comparison.closeCropHighPassRmsRatio < 1.6 || comparison.closeCropHighPassRmsRatio > 3.2) {
-        failures.push(`${after.id}: close-crop high-pass RMS ratio ${comparison.closeCropHighPassRmsRatio} outside 1.6-3.2x`);
-      }
-      if ((a.closeCropLinearLumaP50OverP10 ?? 0) < 1.15) failures.push(`${after.id}: p50/p10 ${a.closeCropLinearLumaP50OverP10} < 1.15`);
-      if ((a.closeCropLinearLumaP90OverP50 ?? 0) < 1.12) failures.push(`${after.id}: p90/p50 ${a.closeCropLinearLumaP90OverP50} < 1.12`);
-      if ((a.closeCropMaxAutocorrelationPeakAfterLag4 ?? 0) > 0.15) failures.push(`${after.id}: autocorrelation peak ${a.closeCropMaxAutocorrelationPeakAfterLag4} > 0.15`);
-    }
-    if (comparison.broadContrastDelta32 > 0.022 || comparison.broadContrastRatio32 > 1.38) {
-      failures.push(`${after.id}: broad patch contrast increased too much (${comparison.broadContrastDelta32}, ratio ${comparison.broadContrastRatio32})`);
-    }
-    if (comparison.drawCallDelta !== 0) failures.push(`${after.id}: scene draw-call delta ${comparison.drawCallDelta} !== 0`);
-    if (comparison.textureDelta !== 0) failures.push(`${after.id}: texture-object delta ${comparison.textureDelta} !== 0`);
-    if (Math.abs(comparison.triangleDelta) > comparison.sceneTriangleNoiseTolerance) failures.push(`${after.id}: scene triangle delta ${comparison.triangleDelta} exceeds bounded repeated-capture noise ±${comparison.sceneTriangleNoiseTolerance}`);
-    if ((after.frameCost?.sampleCount ?? 0) < 8) failures.push(`${after.id}: frame-cost sampleCount ${after.frameCost?.sampleCount ?? 0} < 8`);
-    const meanBefore = Math.max(before.frameCost?.meanFrameMs ?? 0, 0.0001);
-    const p50Before = Math.max(before.frameCost?.p50FrameMs ?? 0, 0.0001);
-    const p95Before = Math.max(before.frameCost?.p95FrameMs ?? 0, 0.0001);
-    const meanRatio = (after.frameCost?.meanFrameMs ?? 0) / meanBefore;
-    const p50Ratio = (after.frameCost?.p50FrameMs ?? 0) / p50Before;
-    const p95Ratio = (after.frameCost?.p95FrameMs ?? 0) / p95Before;
-    if (comparison.meanFrameMsDelta > 0.25 || meanRatio > 1.05 || comparison.p50FrameMsDelta > 0.25 || p50Ratio > 1.05 || comparison.p95FrameMsDelta > 0.4 || p95Ratio > 1.08) {
-      failures.push(`${after.id}: frame ceiling exceeded (mean +${comparison.meanFrameMsDelta}ms/${meanRatio.toFixed(3)}x, p50 +${comparison.p50FrameMsDelta}ms/${p50Ratio.toFixed(3)}x, p95 +${comparison.p95FrameMsDelta}ms/${p95Ratio.toFixed(3)}x)`);
-    }
-  }
-  return { comparisons, failures };
-}
-
 async function analyzeScreenshotPixels(analysisPage, screenshot) {
-  const base64 = screenshot.toString("base64");
   return analysisPage.evaluate(async (pngBase64) => {
-    const image = new globalThis.Image();
+    const image = new Image();
     image.src = `data:image/png;base64,${pngBase64}`;
     await image.decode();
-    const canvas = globalThis.document.createElement("canvas");
+    const canvas = document.createElement("canvas");
     canvas.width = image.width;
     canvas.height = image.height;
     const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -310,23 +248,13 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
     const width = image.width;
     const height = image.height;
     const data = context.getImageData(0, 0, width, height).data;
+    const luminance = new Float32Array(width * height);
     const lowerY0 = Math.floor(height * 0.48);
     let samples = 0;
     let greenSamples = 0;
-    let darkGreenSamples = 0;
-    let paleGreenSamples = 0;
-    let lowLuminanceGreenSamples = 0;
-    let luminanceSum = 0;
     let redSum = 0;
     let greenSum = 0;
     let blueSum = 0;
-    let greenChrominanceSum = 0;
-    const luminance = new Float32Array(width * height);
-    const linearLuminance = new Float32Array(width * height);
-    const srgbToLinear = (value) => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
-    let hueXSum = 0;
-    let hueYSum = 0;
-    let saturationSum = 0;
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
@@ -334,247 +262,64 @@ async function analyzeScreenshotPixels(analysisPage, screenshot) {
         const g = (data[offset + 1] ?? 0) / 255;
         const b = (data[offset + 2] ?? 0) / 255;
         luminance[y * width + x] = r * 0.2126 + g * 0.7152 + b * 0.0722;
-        linearLuminance[y * width + x] = srgbToLinear(r) * 0.2126 + srgbToLinear(g) * 0.7152 + srgbToLinear(b) * 0.0722;
         if (y < lowerY0) continue;
         samples += 1;
-        const greenish = g > r * 1.03 && g > b * 1.08;
-        if (!greenish) continue;
-        greenSamples += 1;
-        const maxChannel = Math.max(r, g, b);
-        const minChannel = Math.min(r, g, b);
-        const chroma = maxChannel - minChannel;
-        if (chroma > 0.00001) {
-          let hue = 0;
-          if (maxChannel === r) hue = 60 * (((g - b) / chroma) % 6);
-          else if (maxChannel === g) hue = 60 * ((b - r) / chroma + 2);
-          else hue = 60 * ((r - g) / chroma + 4);
-          const hueRadians = hue * Math.PI / 180;
-          hueXSum += Math.cos(hueRadians);
-          hueYSum += Math.sin(hueRadians);
+        if (g > r * 1.03 && g > b * 1.08) {
+          greenSamples += 1;
+          redSum += r;
+          greenSum += g;
+          blueSum += b;
         }
-        saturationSum += maxChannel <= 0.00001 ? 0 : chroma / maxChannel;
-        const lum = luminance[y * width + x] ?? 0;
-        luminanceSum += lum;
-        redSum += r;
-        greenSum += g;
-        blueSum += b;
-        greenChrominanceSum += g - (r + b) * 0.5;
-        if (lum < 0.16) darkGreenSamples += 1;
-        if (lum < 0.1) lowLuminanceGreenSamples += 1;
-        if (lum > 0.28) paleGreenSamples += 1;
       }
     }
-    const measureBlocks = (blockSize) => {
-      const values = [];
-      for (let blockY = lowerY0; blockY + blockSize <= height; blockY += blockSize) {
-        for (let blockX = 0; blockX + blockSize <= width; blockX += blockSize) {
-          let minimum = 1;
-          let maximum = 0;
-          for (let y = 0; y < blockSize; y += 1) {
-            for (let x = 0; x < blockSize; x += 1) {
-              const value = luminance[(blockY + y) * width + blockX + x] ?? 0;
-              minimum = Math.min(minimum, value);
-              maximum = Math.max(maximum, value);
-            }
+    const blocks = [];
+    for (let blockY = lowerY0; blockY + 8 <= height; blockY += 8) {
+      for (let blockX = 0; blockX + 8 <= width; blockX += 8) {
+        let minimum = 1;
+        let maximum = 0;
+        for (let y = 0; y < 8; y += 1) {
+          for (let x = 0; x < 8; x += 1) {
+            const value = luminance[(blockY + y) * width + blockX + x] ?? 0;
+            minimum = Math.min(minimum, value);
+            maximum = Math.max(maximum, value);
           }
-          values.push(maximum - minimum);
         }
+        blocks.push(maximum - minimum);
       }
-      values.sort((a, b) => a - b);
-      const percentile = (fraction) => values.length === 0 ? 0 : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))] ?? 0;
-      return {
-        mean: values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length,
-        p90: percentile(0.9),
-      };
-    };
-    const blocks8 = measureBlocks(8);
-    // Broad sward/patch measurement must not count millimetre-to-leaf-scale
-    // fiber as a blotch merely because perspective compresses several blades
-    // into one 32 px block. Average 16 px subcells before taking the 32 px
-    // min/max: at the close end of the fixed turf views this integrates roughly
-    // leaf/tuft-scale detail, while moisture/wear and mowing-scale variation
-    // remains. A 4 px subcell was appropriate before the 5.56 mm filler octave
-    // but aliases that intended close fiber into false broad patchwork.
-    const measureLowpassBlocks32 = () => {
-      const blockSize = 32;
-      const subcell = 16;
-      const values = [];
-      for (let blockY = lowerY0; blockY + blockSize <= height; blockY += blockSize) {
-        for (let blockX = 0; blockX + blockSize <= width; blockX += blockSize) {
-          let minimum = 1;
-          let maximum = 0;
-          for (let cellY = 0; cellY < blockSize; cellY += subcell) {
-            for (let cellX = 0; cellX < blockSize; cellX += subcell) {
-              let cellSum = 0;
-              for (let y = 0; y < subcell; y += 1) {
-                for (let x = 0; x < subcell; x += 1) {
-                  cellSum += luminance[(blockY + cellY + y) * width + blockX + cellX + x] ?? 0;
-                }
-              }
-              const value = cellSum / (subcell * subcell);
-              minimum = Math.min(minimum, value);
-              maximum = Math.max(maximum, value);
-            }
-          }
-          values.push(maximum - minimum);
-        }
-      }
-      values.sort((a, b) => a - b);
-      const percentile = (fraction) => values.length === 0 ? 0 : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))] ?? 0;
-      return {
-        mean: values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length,
-        p90: percentile(0.9),
-      };
-    };
-    const blocks32 = measureLowpassBlocks32();
+    }
     let gradientSum = 0;
     let residualSum = 0;
     let gradientSamples = 0;
-    const gradients = [];
     for (let y = lowerY0 + 1; y < height - 1; y += 1) {
       for (let x = 1; x < width - 1; x += 1) {
         const center = y * width + x;
         const gx = ((luminance[center + 1] ?? 0) - (luminance[center - 1] ?? 0)) * 0.5;
         const gy = ((luminance[center + width] ?? 0) - (luminance[center - width] ?? 0)) * 0.5;
-        const magnitude = Math.hypot(gx, gy);
-        const centerLuminance = luminance[center] ?? 0;
-        const neighborMean = ((luminance[center - 1] ?? 0) + (luminance[center + 1] ?? 0) + (luminance[center - width] ?? 0) + (luminance[center + width] ?? 0)) * 0.25;
-        gradients.push(magnitude);
-        gradientSum += magnitude;
-        residualSum += Math.abs(centerLuminance - neighborMean);
+        gradientSum += Math.hypot(gx, gy);
+        residualSum += Math.abs((luminance[center] ?? 0) - (((luminance[center - 1] ?? 0) + (luminance[center + 1] ?? 0) + (luminance[center - width] ?? 0) + (luminance[center + width] ?? 0)) * 0.25));
         gradientSamples += 1;
       }
     }
-    gradients.sort((a, b) => a - b);
-    const gradientP95 = gradients.length === 0 ? 0 : gradients[Math.min(gradients.length - 1, Math.floor((gradients.length - 1) * 0.95))] ?? 0;
-    // Fixed close grass crop used by the turf statistical contract. It avoids
-    // the outermost frame edges and transient UI while retaining the walking-
-    // scale foreground where the exact near carrier dominates. Linear luminance
-    // is mandatory here; encoded sRGB luminance compresses dark interstices.
-    const cropX0 = Math.floor(width * 0.20);
-    const cropX1 = Math.floor(width * 0.80);
-    const cropY0 = Math.floor(height * 0.70);
-    const cropY1 = Math.floor(height * 0.95);
-    const cropWidth = cropX1 - cropX0;
-    const cropHeight = cropY1 - cropY0;
-    const cropValues = [];
-    const cropGreenValues = [];
-    for (let y = cropY0; y < cropY1; y += 1) {
-      for (let x = cropX0; x < cropX1; x += 1) {
-        const offset = (y * width + x) * 4;
-        const r = (data[offset] ?? 0) / 255;
-        const g = (data[offset + 1] ?? 0) / 255;
-        const b = (data[offset + 2] ?? 0) / 255;
-        const lum = linearLuminance[y * width + x] ?? 0;
-        cropValues.push(lum);
-        if (g > r * 1.03 && g > b * 1.08) cropGreenValues.push(lum);
-      }
-    }
-    const sortedQuantile = (values, fraction) => {
-      if (values.length === 0) return 0;
-      const sorted = [...values].sort((a, b) => a - b);
-      return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? 0;
-    };
-    const cropQ10 = sortedQuantile(cropGreenValues, 0.1);
-    const cropQ50 = sortedQuantile(cropGreenValues, 0.5);
-    const cropQ90 = sortedQuantile(cropGreenValues, 0.9);
-    // Summed-area table gives a fixed 9 px square detrending kernel without
-    // making the analysis cost dependent on kernel size.
-    const integralWidth = width + 1;
-    const integral = new Float64Array((width + 1) * (height + 1));
-    for (let y = 0; y < height; y += 1) {
-      let rowSum = 0;
-      for (let x = 0; x < width; x += 1) {
-        rowSum += linearLuminance[y * width + x] ?? 0;
-        integral[(y + 1) * integralWidth + x + 1] = (integral[y * integralWidth + x + 1] ?? 0) + rowSum;
-      }
-    }
-    const boxMean = (cx, cy, radius) => {
-      const x0 = Math.max(0, cx - radius);
-      const x1 = Math.min(width - 1, cx + radius);
-      const y0 = Math.max(0, cy - radius);
-      const y1 = Math.min(height - 1, cy + radius);
-      const sum = (integral[(y1 + 1) * integralWidth + x1 + 1] ?? 0)
-        - (integral[y0 * integralWidth + x1 + 1] ?? 0)
-        - (integral[(y1 + 1) * integralWidth + x0] ?? 0)
-        + (integral[y0 * integralWidth + x0] ?? 0);
-      return sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
-    };
-    const detrended = new Float32Array(cropWidth * cropHeight);
-    let detrendedSquareSum = 0;
-    for (let y = cropY0; y < cropY1; y += 1) {
-      for (let x = cropX0; x < cropX1; x += 1) {
-        const value = (linearLuminance[y * width + x] ?? 0) - boxMean(x, y, 4);
-        detrended[(y - cropY0) * cropWidth + x - cropX0] = value;
-        detrendedSquareSum += value * value;
-      }
-    }
-    const cropMedian = sortedQuantile(cropValues, 0.5);
-    const highPassRms = Math.sqrt(detrendedSquareSum / Math.max(1, detrended.length)) / Math.max(cropMedian, 0.00001);
-    // Screen-space autocorrelation is a repetition diagnostic, not a physical
-    // scale claim: perspective changes ground metres per pixel across the crop.
-    const detrendedMean = detrended.reduce((sum, value) => sum + value, 0) / Math.max(1, detrended.length);
-    let autocorrelationVariance = 0;
-    for (const value of detrended) autocorrelationVariance += (value - detrendedMean) * (value - detrendedMean);
-    autocorrelationVariance /= Math.max(1, detrended.length);
-    const autocorrelation = [];
-    for (let lag = 1; lag <= 64; lag += 1) {
-      let sum = 0;
-      let count = 0;
-      for (let y = 0; y < cropHeight; y += 1) {
-        for (let x = 0; x + lag < cropWidth; x += 1) {
-          sum += (detrended[y * cropWidth + x] - detrendedMean) * (detrended[y * cropWidth + x + lag] - detrendedMean);
-          count += 1;
-        }
-      }
-      autocorrelation.push(count === 0 || autocorrelationVariance <= 0 ? 0 : sum / count / autocorrelationVariance);
-    }
-    let maxAutocorrelationPeakAfterLag4 = 0;
-    for (let lag = 5; lag < 63; lag += 1) {
-      const value = autocorrelation[lag - 1] ?? 0;
-      if (value > (autocorrelation[lag - 2] ?? 0) && value >= (autocorrelation[lag] ?? 0)) {
-        maxAutocorrelationPeakAfterLag4 = Math.max(maxAutocorrelationPeakAfterLag4, value);
-      }
-    }
-    const hueDegrees = hueXSum === 0 && hueYSum === 0 ? 0 : (Math.atan2(hueYSum, hueXSum) * 180 / Math.PI + 360) % 360;
-    const round = (value) => Number(value.toFixed(5));
+    const roundMetric = (value) => Number(value.toFixed(5));
     return {
       width,
       height,
-      lowerHalfGreenShare: round(samples === 0 ? 0 : greenSamples / samples),
-      greenMeanLuminance: round(greenSamples === 0 ? 0 : luminanceSum / greenSamples),
-      greenMeanRgb: greenSamples === 0 ? [0, 0, 0] : [round(redSum / greenSamples), round(greenSum / greenSamples), round(blueSum / greenSamples)],
-      greenMeanChrominance: round(greenSamples === 0 ? 0 : greenChrominanceSum / greenSamples),
-      greenCircularHueDeg: round(hueDegrees),
-      greenMeanSaturation: round(greenSamples === 0 ? 0 : saturationSum / greenSamples),
-      closeCropLinearLumaQ10: round(cropQ10),
-      closeCropLinearLumaQ50: round(cropQ50),
-      closeCropLinearLumaQ90: round(cropQ90),
-      closeCropLinearLumaP50OverP10: round(cropQ50 / Math.max(cropQ10, 0.00001)),
-      closeCropLinearLumaP90OverP50: round(cropQ90 / Math.max(cropQ50, 0.00001)),
-      closeCropHighPassRms9px: round(highPassRms),
-      closeCropMaxAutocorrelationPeakAfterLag4: round(maxAutocorrelationPeakAfterLag4),
-      darkGreenShare: round(greenSamples === 0 ? 0 : darkGreenSamples / greenSamples),
-      veryDarkGreenShare: round(greenSamples === 0 ? 0 : lowLuminanceGreenSamples / greenSamples),
-      paleGreenShare: round(greenSamples === 0 ? 0 : paleGreenSamples / greenSamples),
-      lowerHalfLocalContrastMean: round(blocks8.mean),
-      lowerHalfLocalContrastP90: round(blocks8.p90),
-      lowerHalfBroadContrastMean32: round(blocks32.mean),
-      lowerHalfBroadContrastP9032: round(blocks32.p90),
-      lowerHalfGradientMean: round(gradientSamples === 0 ? 0 : gradientSum / gradientSamples),
-      lowerHalfHighFrequencyResidualMean: round(gradientSamples === 0 ? 0 : residualSum / gradientSamples),
-      lowerHalfGradientP95: round(gradientP95),
+      lowerHalfGreenShare: roundMetric(samples === 0 ? 0 : greenSamples / samples),
+      greenMeanRgb: greenSamples === 0 ? [0, 0, 0] : [redSum / greenSamples, greenSum / greenSamples, blueSum / greenSamples].map((value) => roundMetric(value)),
+      lowerHalfLocalContrastMean: roundMetric(blocks.length === 0 ? 0 : blocks.reduce((sum, value) => sum + value, 0) / blocks.length),
+      lowerHalfGradientMean: roundMetric(gradientSamples === 0 ? 0 : gradientSum / gradientSamples),
+      lowerHalfHighFrequencyResidualMean: roundMetric(gradientSamples === 0 ? 0 : residualSum / gradientSamples),
     };
-  }, base64);
+  }, screenshot.toString("base64"));
 }
 
 async function compareScreenshots(page, before, after) {
   return page.evaluate(async ([a64, b64]) => {
     const decode = async (pngBase64) => {
-      const image = new globalThis.Image();
+      const image = new Image();
       image.src = `data:image/png;base64,${pngBase64}`;
       await image.decode();
-      const canvas = globalThis.document.createElement("canvas");
+      const canvas = document.createElement("canvas");
       canvas.width = image.width;
       canvas.height = image.height;
       const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -585,14 +330,9 @@ async function compareScreenshots(page, before, after) {
     const a = await decode(a64);
     const b = await decode(b64);
     if (a.width !== b.width || a.height !== b.height) return { comparable: false, reason: "dimension-mismatch" };
-    // This gate detects temporal shimmer in the turf carrier, so compare the
-    // walking-scale ground band rather than the whole frame. The upper frame
-    // legitimately contains wind-animated foliage/sky and the bottom band can
-    // contain transient entrance/notification UI; neither is turf instability.
     const y0 = Math.floor(a.height * 0.48);
     const y1 = Math.floor(a.height * 0.86);
     let sum = 0;
-    let max = 0;
     let changed = 0;
     const count = a.width * (y1 - y0);
     for (let y = y0; y < y1; y += 1) {
@@ -604,7 +344,6 @@ async function compareScreenshots(page, before, after) {
           Math.abs((a.data[offset + 2] ?? 0) - (b.data[offset + 2] ?? 0)),
         );
         sum += diff;
-        max = Math.max(max, diff);
         if (diff > 2) changed += 1;
       }
     }
@@ -612,131 +351,118 @@ async function compareScreenshots(page, before, after) {
       comparable: true,
       region: "walking-scale-ground-band-y0.48-y0.86",
       meanAbsChannelDifference: Number((sum / count / 255).toFixed(6)),
-      maxChannelDifference: max,
       changedPixelShare: Number((changed / count).toFixed(6)),
     };
   }, [before.toString("base64"), after.toString("base64")]);
 }
 
-await mkdir(outDir, { recursive: true });
-const consoleErrors = [];
-const pageErrors = [];
-const browser = await chromium.launch({
-  headless: true,
-  args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"],
-});
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-// Keep heavyweight PNG pixel measurement out of the WebGL game renderer. This
-// preserves every acceptance metric while reducing the capture surface that
-// can be lost during long software-rendered proof runs.
-const analysisPage = await browser.newPage();
-page.on("console", (msg) => {
-  if (msg.type() === "error") consoleErrors.push(msg.text());
-});
-page.on("pageerror", (error) => pageErrors.push(error.message));
-
-await page.addInitScript(() => {
-  window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
-    version: 2,
-    state: {
-      settings: {
-        qualityPreference: "high",
-        season: "autumn",
-        timeOfDay: "day",
-        sound: false,
-        reducedMotion: true,
-        firstPerson: true,
-      },
-      customization: {
-        displayName: "Proof",
-        skinTone: "#C68642",
-        shirtColor: "#E57200",
-        pantsColor: "#232D4B",
-        hat: "cap",
-      },
-      discoveredLandmarks: [],
-      foundMarks: [],
-    },
-  }));
-});
-
-const webglBackend = await page.evaluate(() => {
-  const canvas = globalThis.document.createElement("canvas");
-  const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
-  if (!gl) return { available: false };
-  const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
-  return {
-    available: true,
-    vendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
-    renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
-  };
-});
-
-await page.goto(url, { waitUntil: "domcontentloaded" });
-const menuButton = page.getByRole("button", { name: /enter the grounds/i }).first();
-await menuButton.waitFor({ state: "visible", timeout: 90000 });
-// Entry remains disabled until the complete production world and collision are
-// ready. Clicking the visible disabled button leaves the menu veil over every
-// supposed proof view, so readiness and actual menu exit are hard preconditions.
-await page.waitForFunction(() => {
-  const button = [...globalThis.document.querySelectorAll("button")]
-    .find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
-  return Boolean(button && !button.disabled && /^enter the grounds$/i.test((button.textContent ?? "").trim()));
-}, null, { timeout: 90000 });
-// Playwright's physical mouse click can wait indefinitely once the game canvas
-// requests pointer lock in headless Chromium. Dispatch the same user-facing
-// button click in-page; subsequent canvas pointer movement remains event-based.
-await page.evaluate(() => {
-  const button = [...globalThis.document.querySelectorAll("button")]
-    .find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
-  if (!button) throw new Error("Enter the Grounds button unavailable");
-  button.click();
-});
-await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()) && !globalThis.document.querySelector(".menu-veil"), null, { timeout: 90000 });
-await page.waitForTimeout(1800);
-
-let currentPitch = 0;
-async function setPitch(targetPitch) {
-  const deltaPixels = (currentPitch - targetPitch) / 0.0024;
-  if (Math.abs(deltaPixels) >= 1) {
-    await page.evaluate(({ delta }) => {
-      const canvas = globalThis.document.querySelector("canvas");
-      if (!canvas) throw new Error("game canvas unavailable");
-      const startX = 640;
-      const startY = 400;
-      canvas.dispatchEvent(new globalThis.PointerEvent("pointerdown", {
-        bubbles: true,
-        pointerId: 77,
-        pointerType: "mouse",
-        button: 0,
-        clientX: startX,
-        clientY: startY,
-      }));
-      const steps = 8;
-      for (let step = 1; step <= steps; step += 1) {
-        globalThis.dispatchEvent(new globalThis.PointerEvent("pointermove", {
-          bubbles: true,
-          pointerId: 77,
-          pointerType: "mouse",
-          clientX: startX,
-          clientY: startY + (delta * step) / steps,
-        }));
+async function compareBeforeAfterImages(analysisPage, beforePath, afterPath, view, comparisonOutDir) {
+  const [beforeBase64, afterBase64] = await Promise.all([readFile(beforePath, "base64"), readFile(afterPath, "base64")]);
+  const result = await analysisPage.evaluate(async ({ beforeBase64: a64, afterBase64: b64, region }) => {
+    const decode = async (pngBase64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${pngBase64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("no 2d canvas context");
+      context.drawImage(image, 0, 0);
+      return { canvas, data: context.getImageData(0, 0, canvas.width, canvas.height) };
+    };
+    const before = await decode(a64);
+    const after = await decode(b64);
+    if (before.canvas.width !== after.canvas.width || before.canvas.height !== after.canvas.height) {
+      return { comparable: false, reason: "dimension-mismatch" };
+    }
+    const width = before.canvas.width;
+    const height = before.canvas.height;
+    const x0 = Math.floor(region.x0 * width);
+    const x1 = Math.ceil(region.x1 * width);
+    const y0 = Math.floor(region.y0 * height);
+    const y1 = Math.ceil(region.y1 * height);
+    const diffCanvas = document.createElement("canvas");
+    diffCanvas.width = width;
+    diffCanvas.height = height;
+    const diffContext = diffCanvas.getContext("2d");
+    const diffImage = diffContext.createImageData(width, height);
+    const negativeCanvas = document.createElement("canvas");
+    negativeCanvas.width = width;
+    negativeCanvas.height = height;
+    const negativeContext = negativeCanvas.getContext("2d");
+    const negativeImage = negativeContext.createImageData(width, height);
+    let fullChanged = 0;
+    let controlChanged = 0;
+    let controlSamples = 0;
+    let controlSum = 0;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const offset = (y * width + x) * 4;
+        const delta = Math.max(
+          Math.abs((before.data.data[offset] ?? 0) - (after.data.data[offset] ?? 0)),
+          Math.abs((before.data.data[offset + 1] ?? 0) - (after.data.data[offset + 1] ?? 0)),
+          Math.abs((before.data.data[offset + 2] ?? 0) - (after.data.data[offset + 2] ?? 0)),
+        );
+        const changed = delta > 8;
+        if (changed) fullChanged += 1;
+        const inControl = x >= x0 && x < x1 && y >= y0 && y < y1;
+        if (inControl) {
+          controlSamples += 1;
+          controlSum += delta;
+          if (changed) controlChanged += 1;
+        }
+        const baseR = before.data.data[offset] ?? 0;
+        const baseG = before.data.data[offset + 1] ?? 0;
+        const baseB = before.data.data[offset + 2] ?? 0;
+        diffImage.data[offset] = changed ? 255 : Math.floor(baseR * 0.32);
+        diffImage.data[offset + 1] = changed ? 32 : Math.floor(baseG * 0.32);
+        diffImage.data[offset + 2] = changed ? 32 : Math.floor(baseB * 0.32);
+        diffImage.data[offset + 3] = 255;
+        const negativeValue = inControl && !changed ? 235 : 0;
+        negativeImage.data[offset] = inControl && changed ? 255 : negativeValue;
+        negativeImage.data[offset + 1] = negativeValue;
+        negativeImage.data[offset + 2] = inControl && changed ? 32 : negativeValue;
+        negativeImage.data[offset + 3] = 255;
       }
-      globalThis.dispatchEvent(new globalThis.PointerEvent("pointerup", {
-        bubbles: true,
-        pointerId: 77,
-        pointerType: "mouse",
-        button: 0,
-        clientX: startX,
-        clientY: startY + delta,
-      }));
-    }, { delta: deltaPixels });
-    await page.waitForTimeout(160);
-  }
-  currentPitch = targetPitch;
+    }
+    diffContext.putImageData(diffImage, 0, 0);
+    negativeContext.putImageData(negativeImage, 0, 0);
+    return {
+      comparable: true,
+      fullChangedPixelShare: Number((fullChanged / (width * height)).toFixed(6)),
+      controlChangedPixelShare: Number((controlChanged / Math.max(1, controlSamples)).toFixed(6)),
+      controlMeanAbsChannelDifference: Number((controlSum / Math.max(1, controlSamples) / 255).toFixed(6)),
+      diffDataUrl: diffCanvas.toDataURL("image/png"),
+      negativeDataUrl: negativeCanvas.toDataURL("image/png"),
+    };
+  }, { beforeBase64, afterBase64, region: view.controlRegion });
+  if (!result.comparable) return result;
+  const diffFile = `${label}-${view.id}-before-after-diff.png`;
+  const negativeMaskFile = `${label}-${view.id}-negative-mask.png`;
+  await writeFile(path.join(comparisonOutDir, diffFile), Buffer.from(result.diffDataUrl.split(",")[1], "base64"));
+  await writeFile(path.join(comparisonOutDir, negativeMaskFile), Buffer.from(result.negativeDataUrl.split(",")[1], "base64"));
+  return {
+    comparable: true,
+    fullChangedPixelShare: result.fullChangedPixelShare,
+    controlChangedPixelShare: result.controlChangedPixelShare,
+    controlMeanAbsChannelDifference: result.controlMeanAbsChannelDifference,
+    controlRegion: view.controlRegion,
+    diffFile,
+    negativeMaskFile,
+  };
 }
 
-async function measureFrameCost() {
+function proofUrl(baseUrl) {
+  const next = new URL(baseUrl);
+  next.searchParams.set("uvaPerfAttrib", "ring");
+  next.searchParams.set("uvaPerfAttribCapacity", "1200");
+  next.searchParams.set(UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM, "1");
+  next.searchParams.set(UVA_PROOF_HIDE_NPCS_QUERY_PARAM, "1");
+  return next.toString();
+}
+
+async function measureFrameCost(page) {
   await page.evaluate(() => {
     window.__UVA_PERF__?.configurePerfAttribution?.({ enabled: true, capacity: 180, userTiming: false });
     window.__UVA_PERF__?.resetPerfAttribution?.();
@@ -745,32 +471,34 @@ async function measureFrameCost() {
   return page.evaluate(() => {
     const samples = window.__UVA_PERF__?.drainPerfAttributionSamples?.() ?? [];
     window.__UVA_PERF__?.setPerfAttributionEnabled?.(false);
-    const durations = samples.map((sample) => sample.durationMs).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
-    const renderDurations = samples.map((sample) => sample.phases?.["webgl-render"]).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
-    const mean = (values) => values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
-    const percentile = (values, fraction) => values.length === 0 ? null : values[Math.min(values.length - 1, Math.floor((values.length - 1) * fraction))];
-    const round = (value) => value === null ? null : Number(value.toFixed(4));
+    const durations = samples.map((sample) => sample.durationMs).filter((value) => Number.isFinite(value));
+    const renderDurations = samples.map((sample) => sample.phases?.["webgl-render"]).filter((value) => Number.isFinite(value));
+    const average = (values) => values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
+    const percentileLocal = (values, fraction) => {
+      if (values.length === 0) return null;
+      const sorted = [...values].sort((a, b) => a - b);
+      return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))];
+    };
+    const roundMetric = (value) => value === null ? null : Number(value.toFixed(4));
     return {
       sampleCount: samples.length,
-      meanFrameMs: round(mean(durations)),
-      p50FrameMs: round(percentile(durations, 0.5)),
-      p90FrameMs: round(percentile(durations, 0.9)),
-      p95FrameMs: round(percentile(durations, 0.95)),
-      meanWebglRenderMs: round(mean(renderDurations)),
-      p50WebglRenderMs: round(percentile(renderDurations, 0.5)),
-      p90WebglRenderMs: round(percentile(renderDurations, 0.9)),
-      p95WebglRenderMs: round(percentile(renderDurations, 0.95)),
+      meanFrameMs: roundMetric(average(durations)),
+      p50FrameMs: roundMetric(percentileLocal(durations, 0.5)),
+      p95FrameMs: roundMetric(percentileLocal(durations, 0.95)),
+      meanWebglRenderMs: roundMetric(average(renderDurations)),
+      p50WebglRenderMs: roundMetric(percentileLocal(renderDurations, 0.5)),
+      p95WebglRenderMs: roundMetric(percentileLocal(renderDurations, 0.95)),
     };
   });
 }
 
-async function sampleRendererInfo() {
+async function sampleRendererInfo(page) {
   const observations = [];
   for (let index = 0; index < 7; index += 1) {
     observations.push(await page.evaluate(() => window.__UVA_PERF__?.getRendererInfo() ?? null));
     if (index < 6) await page.waitForTimeout(80);
   }
-  const valid = observations.filter((value) => value !== null);
+  const valid = observations.filter(Boolean);
   const medianNumber = (key) => {
     const values = valid.map((value) => value[key]).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
     return values.length === 0 ? 0 : values[Math.floor(values.length / 2)];
@@ -787,98 +515,344 @@ async function sampleRendererInfo() {
   };
 }
 
-const results = [];
-for (const [index, view] of views.entries()) {
-  const groundY = terrain.sampleHeight(view.x, view.z);
-  const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
-  await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
-    window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
-  }, { x: view.x, z: view.z, yaw, groundY });
-  await setPitch(view.pitch);
-  await page.waitForTimeout(900);
-  const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
-  const screenshot = await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
-  const screenshotStats = await stat(path.join(outDir, filename));
-  const pixels = await analyzeScreenshotPixels(analysisPage, screenshot);
-  let stability = null;
-  if (view.stabilityPair) {
-    await page.waitForTimeout(520);
-    const stabilityFilename = filename.replace(".png", "-stability-b.png");
-    const second = await page.screenshot({ path: path.join(outDir, stabilityFilename), timeout: 60000 });
-    stability = {
-      firstFile: filename,
-      secondFile: stabilityFilename,
-      separationMs: 520,
-      comparison: await compareScreenshots(analysisPage, screenshot, second),
+function compareAgainstBaseline(afterViews, beforeProof, imageComparisons) {
+  if (!beforeProof) return { comparisons: [], failures: [], frameEvidence: "baseline capture only; comparison happens in the candidate run" };
+  const beforeById = new Map((beforeProof.views ?? []).map((view) => [view.id, view]));
+  const beforeCostByView = new Map((beforeProof.isolatedTurfCostByView ?? []).map((row) => [row.view, row]));
+  const afterCostByView = new Map(isolatedTurfCostByView.map((row) => [row.view, row]));
+  const imageById = new Map(imageComparisons.map((row) => [row.id, row]));
+  const comparisons = [];
+  const failures = [];
+  for (const after of afterViews) {
+    const before = beforeById.get(after.id);
+    const beforeCost = beforeCostByView.get(after.id);
+    const afterCost = afterCostByView.get(after.id);
+    if (!before || !beforeCost || !afterCost) {
+      failures.push(`${after.id}: baseline view or isolated turf cost missing`);
+      continue;
+    }
+    const comparison = {
+      id: after.id,
+      drawCallDelta: after.renderer.calls - before.renderer.calls,
+      triangleDelta: after.renderer.triangles - before.renderer.triangles,
+      textureDelta: after.renderer.textures - before.renderer.textures,
+      programDelta: after.renderer.programs - before.renderer.programs,
+      rendererGeometryDelta: after.renderer.geometries - before.renderer.geometries,
+      logicalMeshCountDelta: after.geometryOwner.meshCount - before.geometryOwner.meshCount,
+      sceneUniqueGeometryDelta: after.geometryOwner.sceneUniqueGeometryCount - before.geometryOwner.sceneUniqueGeometryCount,
+      expectedIsolatedTurfTriangleDelta: -beforeCost.nearTriangles,
+      isolatedCostDelta: {
+        staticEntries: afterCost.staticEntries - beforeCost.staticEntries,
+        nearEntries: afterCost.nearEntries - beforeCost.nearEntries,
+        staticTriangles: afterCost.staticTriangles - beforeCost.staticTriangles,
+        nearTriangles: afterCost.nearTriangles - beforeCost.nearTriangles,
+        totalTurfTriangles: afterCost.totalTurfTriangles - beforeCost.totalTurfTriangles,
+        turfInstancedDrawCalls: afterCost.turfInstancedDrawCalls - beforeCost.turfInstancedDrawCalls,
+        nearInstancedAttributeBytes: afterCost.nearInstancedAttributeBytes - beforeCost.nearInstancedAttributeBytes,
+      },
+      meanFrameMsDelta: round((after.frameCost.meanFrameMs ?? 0) - (before.frameCost.meanFrameMs ?? 0), 4),
+      p50FrameMsDelta: round((after.frameCost.p50FrameMs ?? 0) - (before.frameCost.p50FrameMs ?? 0), 4),
+      p95FrameMsDelta: round((after.frameCost.p95FrameMs ?? 0) - (before.frameCost.p95FrameMs ?? 0), 4),
+      meanWebglRenderMsDelta: round((after.frameCost.meanWebglRenderMs ?? 0) - (before.frameCost.meanWebglRenderMs ?? 0), 4),
+      p50WebglRenderMsDelta: round((after.frameCost.p50WebglRenderMs ?? 0) - (before.frameCost.p50WebglRenderMs ?? 0), 4),
+      p95WebglRenderMsDelta: round((after.frameCost.p95WebglRenderMs ?? 0) - (before.frameCost.p95WebglRenderMs ?? 0), 4),
+      gradientDelta: round(after.pixels.lowerHalfGradientMean - before.pixels.lowerHalfGradientMean),
+      residualDelta: round(after.pixels.lowerHalfHighFrequencyResidualMean - before.pixels.lowerHalfHighFrequencyResidualMean),
+      beforeAfterControl: imageById.get(after.id) ?? null,
     };
+    comparisons.push(comparison);
+    if (comparison.isolatedCostDelta.staticEntries !== 0) failures.push(`${after.id}: static entry delta ${comparison.isolatedCostDelta.staticEntries} !== 0`);
+    if (comparison.isolatedCostDelta.staticTriangles !== 0) failures.push(`${after.id}: static triangle delta ${comparison.isolatedCostDelta.staticTriangles} !== 0`);
+    if (comparison.isolatedCostDelta.nearEntries !== -beforeCost.nearEntries) failures.push(`${after.id}: near entries were not fully removed`);
+    if (comparison.isolatedCostDelta.nearTriangles !== -beforeCost.nearTriangles) failures.push(`${after.id}: near triangles were not fully removed`);
+    if (comparison.isolatedCostDelta.turfInstancedDrawCalls !== -1) failures.push(`${after.id}: isolated turf draw-call delta ${comparison.isolatedCostDelta.turfInstancedDrawCalls} !== -1`);
+    if (comparison.isolatedCostDelta.nearInstancedAttributeBytes !== -beforeCost.nearInstancedAttributeBytes) failures.push(`${after.id}: near capacity bytes were not fully removed`);
+    comparison.rendererTriangleVariance = comparison.triangleDelta - comparison.expectedIsolatedTurfTriangleDelta;
+    comparison.rendererDrawCallVariance = comparison.drawCallDelta + 1;
+    if (comparison.drawCallDelta > 0) failures.push(`${after.id}: scene draw calls increased by ${comparison.drawCallDelta}`);
+    if (comparison.triangleDelta > 0) failures.push(`${after.id}: scene triangles increased by ${comparison.triangleDelta}`);
+    if (Math.abs(comparison.rendererTriangleVariance) > 24) failures.push(`${after.id}: unattributed non-turf renderer triangle variance ${comparison.rendererTriangleVariance} exceeds ±24`);
+    if (comparison.textureDelta !== 0) failures.push(`${after.id}: texture-object delta ${comparison.textureDelta} !== 0`);
+    if (comparison.programDelta !== 0) failures.push(`${after.id}: program delta ${comparison.programDelta} !== 0`);
+    if (comparison.logicalMeshCountDelta !== -1) failures.push(`${after.id}: logical mesh count delta ${comparison.logicalMeshCountDelta} !== -1`);
+    if (comparison.sceneUniqueGeometryDelta > 0) failures.push(`${after.id}: logical geometry count increased by ${comparison.sceneUniqueGeometryDelta}`);
+    if (after.id === "firstscreen-controlled") {
+      const beforePlayerCost = (beforeProof.playerCenteredIsolatedTurfCostByView ?? []).find((row) => row.view === after.id);
+      comparison.auditPlayerCenteredTriangleDelta = -(beforePlayerCost?.nearTriangles ?? 0);
+      comparison.cameraCellTriangleExplanation = comparison.triangleDelta - comparison.auditPlayerCenteredTriangleDelta;
+      if ((beforePlayerCost?.nearEntries ?? 0) !== 5021) failures.push(`firstscreen-controlled: player-centered baseline near entries ${beforePlayerCost?.nearEntries} !== 5021`);
+      if ((beforePlayerCost?.nearInstancedAttributeBytes ?? 0) !== 894400) failures.push(`firstscreen-controlled: baseline near capacity bytes ${beforePlayerCost?.nearInstancedAttributeBytes} !== 894400`);
+    }
+    const control = comparison.beforeAfterControl;
+    if (after.id === "hardscape-paver-control" && control?.comparable && control.controlChangedPixelShare > 0.002) {
+      failures.push(`${after.id}: paver control crop changed pixel share ${control.controlChangedPixelShare} > 0.002`);
+    }
   }
-  const state = await page.evaluate(() => ({
-    player: window.__UVA_PERF__?.getPlayer() ?? null,
-    quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
-  }));
-  // Renderer info is a per-frame count in a living scene with ambient actors.
-  // Use the median of seven adjacent frames for exact before/after cost
-  // comparison while retaining the raw observations for audit; isolated turf
-  // cost above remains the deterministic geometry/draw-call gate.
-  const renderer = await sampleRendererInfo();
-  const frameCost = await measureFrameCost();
-  const placement = detail.samplePlacement(view.x, view.z);
-  const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
-  const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
-  results.push({
-    id: view.id,
-    note: view.note,
-    file: filename,
-    bytes: screenshotStats.size,
-    axis: view.axis,
-    x: view.x,
-    z: view.z,
-    groundY,
-    yaw,
-    pitch: view.pitch,
-    targetX: view.targetX,
-    targetZ: view.targetZ,
-    placement,
-    collisionCircleHits: circleHits,
-    collisionCapsuleHits: capsuleHits,
-    collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
-    player: state.player,
-    renderer,
-    quality: state.quality,
-    frameCost,
-    pixels,
-    stability,
-  });
-  results[results.length - 1].visualFailures = evaluateTurfVisualAcceptance(results[results.length - 1]);
+  const regressions = comparisons.filter((comparison) => comparison.meanFrameMsDelta > 0.5 && comparison.p50FrameMsDelta > 0.25);
+  const improvements = comparisons.filter((comparison) => comparison.meanFrameMsDelta < -0.25 || comparison.meanWebglRenderMsDelta < -0.1);
+  const frameEvidence = regressions.length > 0
+    ? `possible regression noise in ${regressions.map((comparison) => comparison.id).join(",")}; inspect raw samples`
+    : improvements.length > 0
+      ? `no regression; some improvement measured in ${improvements.map((comparison) => comparison.id).join(",")}, but independent shared-VM runs remain noise-sensitive`
+      : "no regression; deltas are noise-dominated/no claimed win";
+  return { comparisons, failures, frameEvidence };
 }
 
-const baselineProof = baselineProofPath ? JSON.parse(await readFile(baselineProofPath, "utf8")) : null;
-const baselineComparison = compareAgainstBaseline(results, baselineProof);
+await mkdir(outDir, { recursive: true });
+const consoleErrors = [];
+const pageErrors = [];
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+  const page = await browser.newPage({ viewport: VIEWPORT, reducedMotion: "reduce" });
+  const analysisPage = await browser.newPage();
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.addInitScript(() => {
+    window.localStorage.setItem("uva-simulator:interface", JSON.stringify({
+      version: 2,
+      state: {
+        settings: {
+          qualityPreference: "high",
+          season: "winter",
+          timeOfDay: "sunset",
+          sound: false,
+          reducedMotion: true,
+          firstPerson: false,
+        },
+        customization: {
+          displayName: "Proof",
+          skinTone: "#C68642",
+          shirtColor: "#E57200",
+          pantsColor: "#232D4B",
+          hat: "cap",
+        },
+        discoveredLandmarks: [],
+        foundMarks: [],
+      },
+    }));
+  });
 
-const summary = {
-  schemaVersion: 3,
-  label,
-  generatedAt: new Date().toISOString(),
-  url,
-  ok: consoleErrors.length === 0 && pageErrors.length === 0 && baselineComparison.failures.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
-  totals: {
-    views: results.length,
-    collisionViolations: results.filter((result) => result.collisionViolation).length,
-    visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
-    baselineFailures: baselineComparison.failures.length,
-    consoleErrors: consoleErrors.length,
-    pageErrors: pageErrors.length,
-  },
-  visualAcceptance: turfVisualAcceptance,
-  baselineProofPath,
-  baselineComparison,
-  webglBackend,
-  isolatedTurfCost,
-  views: results,
-  consoleErrors,
-  pageErrors,
-};
-await writeFile(path.join(outDir, `${label}-turf-surface-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
-await browser.close();
-process.stdout.write(`${JSON.stringify({ ok: summary.ok, totals: summary.totals, baselineFailures: baselineComparison.failures, outDir }, null, 2)}\n`);
-if (!summary.ok) process.exitCode = 1;
+  const webglBackend = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    if (!gl) return { available: false };
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    return {
+      available: true,
+      vendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+      renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    };
+  });
+
+  await page.goto(proofUrl(url), { waitUntil: "domcontentloaded" });
+  const enter = page.getByRole("button", { name: /enter the grounds/i }).first();
+  await enter.waitFor({ state: "visible", timeout: 90000 });
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll("button")].find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
+    return Boolean(button && !button.disabled);
+  }, undefined, { timeout: 90000 });
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll("button")].find((candidate) => /enter the grounds/i.test(candidate.textContent ?? ""));
+    if (!button) throw new Error("Enter the Grounds button unavailable");
+    button.click();
+  });
+  await page.waitForFunction(() => Boolean(window.__UVA_PERF__?.getPlayer?.()) && !document.querySelector(".menu-veil"), undefined, { timeout: 90000 });
+  await page.waitForTimeout(1800);
+  await page.evaluate(() => {
+    const main = document.querySelector("main");
+    if (main) [...main.children].forEach((child, index) => {
+      if (index > 0 && child instanceof HTMLElement) child.style.display = "none";
+    });
+  });
+
+  let currentPitch = 0;
+  async function setPitch(targetPitch) {
+    const deltaPixels = (currentPitch - targetPitch) / 0.0024;
+    if (Math.abs(deltaPixels) >= 1) {
+      await page.evaluate(({ delta }) => {
+        const canvas = document.querySelector("canvas");
+        if (!canvas) throw new Error("game canvas unavailable");
+        const startX = 640;
+        const startY = 400;
+        canvas.dispatchEvent(new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 77,
+          pointerType: "mouse",
+          button: 0,
+          clientX: startX,
+          clientY: startY,
+        }));
+        const steps = 8;
+        for (let step = 1; step <= steps; step += 1) {
+          globalThis.dispatchEvent(new PointerEvent("pointermove", {
+            bubbles: true,
+            pointerId: 77,
+            pointerType: "mouse",
+            clientX: startX,
+            clientY: startY + (delta * step) / steps,
+          }));
+        }
+        globalThis.dispatchEvent(new PointerEvent("pointerup", {
+          bubbles: true,
+          pointerId: 77,
+          pointerType: "mouse",
+          button: 0,
+          clientX: startX,
+          clientY: startY + delta,
+        }));
+      }, { delta: deltaPixels });
+      await page.waitForTimeout(160);
+    }
+    currentPitch = targetPitch;
+  }
+
+  const results = [];
+  for (const [index, view] of views.entries()) {
+    if (!view.firstscreen) {
+      const groundY = terrain.sampleHeight(view.x, view.z);
+      const yaw = yawToward(view.x, view.z, view.targetX, view.targetZ);
+      await page.evaluate(({ x, z, yaw: nextYaw, groundY: nextGroundY }) => {
+        window.__UVA_PERF__?.teleport(x, z, nextYaw, nextGroundY);
+      }, { x: view.x, z: view.z, yaw, groundY });
+      await setPitch(view.pitch);
+      await page.waitForTimeout(900);
+    } else {
+      await page.waitForTimeout(900);
+    }
+    const filename = `${String(index + 1).padStart(2, "0")}-${label}-${view.id}.png`;
+    const screenshot = await page.screenshot({ path: path.join(outDir, filename), timeout: 60000 });
+    const screenshotStats = await stat(path.join(outDir, filename));
+    const pixels = await analyzeScreenshotPixels(analysisPage, screenshot);
+    let stability = null;
+    if (view.stabilityPair) {
+      await page.waitForTimeout(520);
+      const stabilityFilename = filename.replace(".png", "-stability-b.png");
+      const second = await page.screenshot({ path: path.join(outDir, stabilityFilename), timeout: 60000 });
+      stability = {
+        firstFile: filename,
+        secondFile: stabilityFilename,
+        separationMs: 520,
+        comparison: await compareScreenshots(analysisPage, screenshot, second),
+      };
+    }
+    const state = await page.evaluate(() => ({
+      player: window.__UVA_PERF__?.getPlayer?.() ?? null,
+      quality: window.__UVA_PERF__?.getQualityStatus?.() ?? null,
+      proofCapture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
+      geometryOwner: window.__UVA_PERF__?.getGeometryOwnerProofStatus?.() ?? null,
+      npcProof: window.__UVA_PERF__?.getNpcProofState?.() ?? null,
+    }));
+    const renderer = await sampleRendererInfo(page);
+    const frameCost = await measureFrameCost(page);
+    const groundY = terrain.sampleHeight(view.x, view.z);
+    const circleHits = collision.resolveCircle(view.x, view.z, 0.62, groundY).map((hit) => hit.id);
+    const capsuleHits = collision.resolveCapsule(view.x, view.z, 0.62, groundY + 0.03, groundY + 1.95).map((hit) => hit.id);
+    const result = {
+      id: view.id,
+      note: view.note,
+      file: filename,
+      bytes: screenshotStats.size,
+      axis: view.axis,
+      x: view.x,
+      z: view.z,
+      groundY: round(groundY, 5),
+      yaw: view.firstscreen ? view.yaw : yawToward(view.x, view.z, view.targetX, view.targetZ),
+      pitch: view.pitch,
+      targetX: view.targetX,
+      targetZ: view.targetZ,
+      collisionCircleHits: circleHits,
+      collisionCapsuleHits: capsuleHits,
+      collisionViolation: circleHits.length > 0 || capsuleHits.length > 0,
+      player: state.player,
+      quality: state.quality,
+      proofCapture: state.proofCapture,
+      camera: state.npcProof?.camera ?? null,
+      geometryOwner: state.geometryOwner,
+      renderer,
+      frameCost,
+      pixels,
+      stability,
+      visualFailures: [],
+    };
+    result.visualFailures = evaluateTurfVisualAcceptance(result);
+    results.push(result);
+  }
+
+  const firstscreen = results.find((result) => result.id === "firstscreen-controlled");
+  if (firstscreen?.player) {
+    const poseError = Math.hypot(firstscreen.player.x - FIRSTSCREEN.x, firstscreen.player.z - FIRSTSCREEN.z);
+    if (poseError > 0.05 || Math.abs(firstscreen.player.yaw - FIRSTSCREEN.yaw) > 0.002) {
+      firstscreen.visualFailures.push(`firstscreen pose mismatch poseError=${poseError} yaw=${firstscreen.player.yaw}`);
+    }
+  }
+  if (firstscreen?.camera?.position) {
+    const cameraError = Math.hypot(
+      firstscreen.camera.position.x - FIRSTSCREEN.cameraPosition[0],
+      firstscreen.camera.position.y - FIRSTSCREEN.cameraPosition[1],
+      firstscreen.camera.position.z - FIRSTSCREEN.cameraPosition[2],
+    );
+    firstscreen.cameraPoseErrorM = round(cameraError, 6);
+    if (cameraError > 0.015) firstscreen.visualFailures.push(`firstscreen camera position error ${cameraError} > 0.015m`);
+  }
+
+  isolatedTurfCostByView = turfCostProbe(new Map(results
+    .filter((result) => result.camera?.position)
+    .map((result) => [result.id, { x: result.camera.position.x, z: result.camera.position.z }])));
+
+  const baselineProof = baselineProofPath ? JSON.parse(await readFile(baselineProofPath, "utf8")) : null;
+  const imageComparisons = [];
+  if (baselineProof) {
+    const baselineDir = path.dirname(path.resolve(baselineProofPath));
+    const beforeById = new Map((baselineProof.views ?? []).map((view) => [view.id, view]));
+    for (const view of views) {
+      const after = results.find((result) => result.id === view.id);
+      const before = beforeById.get(view.id);
+      if (!after || !before) continue;
+      const comparison = await compareBeforeAfterImages(
+        analysisPage,
+        path.join(baselineDir, before.file),
+        path.join(outDir, after.file),
+        view,
+        outDir,
+      );
+      imageComparisons.push({ id: view.id, ...comparison });
+    }
+  }
+  const baselineComparison = compareAgainstBaseline(results, baselineProof, imageComparisons);
+
+  const summary = {
+    schemaVersion: 4,
+    lane: "r1turfsub1-near-carrier-removal",
+    label,
+    generatedAt: new Date().toISOString(),
+    url,
+    ok: consoleErrors.length === 0 && pageErrors.length === 0 && baselineComparison.failures.length === 0 && results.every((result) => !result.collisionViolation && result.visualFailures.length === 0),
+    totals: {
+      views: results.length,
+      collisionViolations: results.filter((result) => result.collisionViolation).length,
+      visualFailures: results.reduce((sum, result) => sum + result.visualFailures.length, 0),
+      baselineFailures: baselineComparison.failures.length,
+      consoleErrors: consoleErrors.length,
+      pageErrors: pageErrors.length,
+    },
+    visualAcceptance: turfVisualAcceptance,
+    baselineProofPath,
+    baselineComparison,
+    imageComparisons,
+    webglBackend,
+    isolatedTurfCostByView,
+    playerCenteredIsolatedTurfCostByView,
+    views: results,
+    consoleErrors,
+    pageErrors,
+  };
+  await writeFile(path.join(outDir, `${label}-turf-surface-proof.json`), `${JSON.stringify(summary, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: summary.ok, totals: summary.totals, baselineFailures: baselineComparison.failures, frameEvidence: baselineComparison.frameEvidence, outDir }, null, 2)}\n`);
+  if (!summary.ok) process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  releaseProofLocks();
+}
