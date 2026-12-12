@@ -104,14 +104,15 @@ describe("Rotunda measured vertical proportions", () => {
     expect(proportions.portico.columnHeight).toBeGreaterThan(ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.porticoColumnShaftMeters);
     expect(proportions.portico.columnHeight - ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.porticoColumnShaftMeters).toBeLessThan(1.8);
     expect(proportions.portico.entablatureBaseY).toBeCloseTo(proportions.podium.terraceY + proportions.portico.columnHeight, 5);
-    expect(entablatureHeight).toBeGreaterThan(2.0);
-    expect(entablatureHeight).toBeLessThan(2.5);
+    // HABS sheet 1 prints a 5'-4" portico entablature; retain the exact
+    // measured conversion rather than the former oversized generic classical mass.
+    expect(entablatureHeight).toBeCloseTo((5 + 4 / 12) * 0.3048, 5);
     expect(pedimentRise).toBeGreaterThan(3.4);
     expect(pedimentRise).toBeLessThan(4.2);
     expect(proportions.drum.orderTopY).toBeCloseTo(proportions.portico.entablatureTopY, 5);
     expect(proportions.portico.pedimentApexY).toBeLessThan(proportions.dome.springingY);
-    expect(proportions.dome.springingY - proportions.portico.pedimentApexY).toBeGreaterThan(0.6);
-    expect(proportions.dome.springingY - proportions.portico.pedimentApexY).toBeLessThan(1.25);
+    expect(proportions.dome.springingY - proportions.portico.pedimentApexY).toBeGreaterThan(1.4);
+    expect(proportions.dome.springingY - proportions.portico.pedimentApexY).toBeLessThan(1.8);
     expect(proportions.dome.springingY).toBeCloseTo(ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.wallBeforeDomeMeters, 5);
     expect(proportions.dome.crownY - proportions.dome.springingY).toBeCloseTo(ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE.domeRiseMeters, 5);
     expect(roofMassingFraction).toBeGreaterThan(0.32);
@@ -129,8 +130,8 @@ describe("Rotunda measured vertical proportions", () => {
     expect(stats.maxZ).toBeGreaterThan(20);
     expect(stats.minZ).toBeLessThan(-18);
     expect(ROTUNDA_VERTICAL_PROPORTIONS.portico.southDepth).toBeGreaterThan(ROTUNDA_VERTICAL_PROPORTIONS.portico.northDepth);
-    expect(stats.frontMaxY).toBeGreaterThan(16.4);
-    expect(stats.northPorticoMaxY).toBeGreaterThan(16.4);
+    expect(stats.frontMaxY).toBeGreaterThan(16.1);
+    expect(stats.northPorticoMaxY).toBeGreaterThan(16.1);
     expect(stats.rearWingMaxY).toBeGreaterThan(5.5);
     expect(stats.rearWingMaxY).toBeLessThan(8);
   });
@@ -186,10 +187,11 @@ describe("Rotunda measured vertical proportions", () => {
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    // +640 triangles over the pre-APERTURE1 measured baseline (9,290) are the
-    // physical reveal/arch-head construction cost; the combined Rotunda+Cabell
-    // lane delta is therefore 640, far below the 4,000-triangle lane budget.
-    expect(stats.triangles).toBe(9930);
+    // +139 triangles over the pre-R3ROTUNDA1 baseline (9,930) add the measured
+    // south-elevation sash/pedimented-head/passage/dentil-shadow construction
+    // after the simpler evidence-backed crown cap offsets part of that cost.
+    // The single merged mesh and 10,250 Rotunda cap remain unchanged.
+    expect(stats.triangles).toBe(10069);
     expect(stats.triangles).toBeLessThanOrEqual(10250);
   });
 

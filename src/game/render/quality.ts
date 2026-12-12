@@ -1,4 +1,4 @@
-import type { QualityLevel, QualityPreference, QualityStatus } from "@/types/game";
+import type { QualityLevel, QualityPreference, QualityStatus, Season } from "@/types/game";
 
 export interface DeviceQualityInfo {
   mobile: boolean;
@@ -96,6 +96,26 @@ export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
     fireflies: true,
   },
 };
+
+export const WINTER_HIGH_SHADOW_DENSITY_PROFILE: ShadowQualityProfile = {
+  enabled: true,
+  mapSize: 2048,
+  extent: 60,
+  radius: 1.7,
+  focusStepTexels: 102,
+  focusHysteresisTexels: 13,
+};
+
+/**
+ * Narrow winter/high shadow-density pilot. The base quality table remains
+ * season-independent; only the sun rig's seasonal lookup receives this
+ * override, so medium/low and all nonwinter behavior retain their exact
+ * existing profile objects and values.
+ */
+export function seasonalShadowProfile(level: QualityLevel, season: Season): ShadowQualityProfile {
+  if (level === "high" && season === "winter") return WINTER_HIGH_SHADOW_DENSITY_PROFILE;
+  return QUALITY_PROFILES[level].shadows;
+}
 
 export const SHADOW_NORMAL_BIAS_TEXELS = 0.3;
 

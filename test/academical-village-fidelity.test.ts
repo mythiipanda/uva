@@ -133,7 +133,10 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    expect(triangleCount(rotunda)).toBe(9930);
+    // R3ROTUNDA1 adds exactly 139 measured sash/pedimented-head/passage
+    // triangles to the documented 9,930-triangle Rotunda baseline while keeping
+    // the single merged mesh and 10,250-triangle cap unchanged.
+    expect(triangleCount(rotunda)).toBe(10069);
     // Opening depth/readability is funded by deterministic redistribution:
     // the door's incorrect second vertical cue and one redundant sash vertical/
     // horizontal cue are removed while louver-shadow courses and zero-cost

@@ -284,7 +284,10 @@ describe("NPC visual distance treatment", () => {
     expect(bounds.min.y).toBeGreaterThanOrEqual(-0.001);
     expect(bounds.min.y).toBeLessThan(0.02);
     expect(bounds.max.y).toBeGreaterThan(1.8);
-    expect(bounds.max.x).toBeGreaterThan(0.35);
+    // Adult shoulder/elbow breadth should read human rather than either a
+    // stick figure or the former rectangularly inflated Minecraft torso.
+    expect(bounds.max.x).toBeGreaterThan(0.29);
+    expect(bounds.max.x).toBeLessThan(0.36);
     expect(bounds.max.z).toBeGreaterThan(0.15);
   });
 });

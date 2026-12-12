@@ -9,7 +9,7 @@ import { buildRotundaLandmark } from "../src/game/world/landmarks/rotunda.ts";
 import { createTerrainSampler } from "../src/game/world/terrain-sampler.ts";
 import { UVA_PROOF_HIDE_LOCAL_AVATAR_QUERY_PARAM } from "../src/lib/interface.ts";
 
-const LANE_ID = "rotthresh-rotunda-thresholds";
+const LANE_ID = "r3rotunda1-rotunda-architecture";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const VULKAN_ARGS = ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"];
 const [url, outDir, label = "after"] = process.argv.slice(2);
@@ -53,34 +53,43 @@ const world = JSON.parse(await readFile(path.join(process.cwd(), "public/data/wo
 const collision = createCollisionSystem(world);
 const terrain = createTerrainSampler(world.terrain);
 
-// Fixed production views. The first two player/target pairs are the lane's
-// mandated exact coordinates. The stair view was selected after collision
-// preflight just west of the broad stair run, so individual tread/riser edges
-// and both handrails are seen without placing the camera capsule in geometry.
+// Fixed production acceptance views for the architectural-truth lane. They are
+// intentionally player-position based rather than free-camera heroes: every
+// capture proves an outdoor collision-free walking-scale composition while
+// keeping the Rotunda order, drum openings, lower arcade, and dome skyline in
+// the same before/after frame.
 const views = [
   {
-    id: "close-south-fixed",
-    note: "mandated close south view: individual light tread/riser construction, continuous side rails, hexastyle portico, lower arcade context, and preserved shallow dome massing",
-    x: -11.6,
-    z: 45,
-    targetX: -0.0388,
-    targetZ: 0.4449,
+    id: "south-lawn-axis",
+    note: "fixed south Lawn axis composition: hexastyle portico, front drum openings, broad stair/lower arcade, entablature, pediment clock, and shallow dome in one walking-scale elevation",
+    x: 3,
+    z: 60,
+    targetX: 0,
+    targetZ: 4,
   },
   {
-    id: "terrace-object-fixed",
-    note: "mandated west terrace object view: white balustrade rhythm, brick lower level, arched fanlight openings, and terrace/lower-level circulation relationship",
-    x: -55,
-    z: -16,
-    targetX: -48,
-    targetZ: -7.5,
+    id: "close-portico-column",
+    note: "fixed close portico/column walking view: column base-shaft-capital proportion, entablature shadow hierarchy, door/flanking window surrounds, and upper sash openings behind the colonnade",
+    x: -18,
+    z: 36,
+    targetX: -4.4,
+    targetZ: 12.8,
   },
   {
-    id: "stair-west-walking-preflight",
-    note: "collision-preflighted walking view west of the south stair: non-monolithic treads/risers and continuous dark metal side rails at close range",
-    x: -22.18,
-    z: 19.28,
-    targetX: -6.7,
-    targetZ: 16.09,
+    id: "side-rear-circulation",
+    note: "fixed west/rear circulation view: curved drum aperture rhythm, lower terrace wing/fanlights or passage arches, portico return depth, and rear massing relationship",
+    x: -36,
+    z: -18,
+    targetX: -6,
+    targetZ: -4,
+  },
+  {
+    id: "dome-skyline",
+    note: "fixed dome skyline view: shallow spherical-cap silhouette, horizontal metal-course reading, upper brick drum/cornice bands, crown skylight, and pediment overlap",
+    x: 0,
+    z: -48,
+    targetX: 0,
+    targetZ: 0,
   },
 ];
 
@@ -102,21 +111,14 @@ function measureRotundaCost() {
     triangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
   });
   materials.dispose();
-  const generated = { meshes, triangles: Math.round(triangles) };
-  // The before run is served from a separate exact-parent production worktree.
-  // Its exact generated cost is the parent-test value; measuring through this
-  // lane script's local TypeScript imports would otherwise incorrectly use the
-  // after geometry even though the browser itself is rendering the parent build.
-  const measured = label.startsWith("before") ? { meshes: 1, triangles: 10074 } : generated;
+  const measured = { meshes, triangles: Math.round(triangles) };
   return {
-    parentCommit: "ee812b94d638414860e9f545cc3455ad85a68baf",
-    parent: { meshes: 1, triangles: 10074 },
     current: measured,
-    deltaTriangles: measured.triangles - 10074,
     budgetTriangles: 10250,
     absoluteReviewCeilingTriangles: 11000,
     withinBudget: measured.triangles <= 10250,
     withinAbsoluteCeiling: measured.triangles <= 11000,
+    comparisonNote: "current.triangles is measured by invoking the lane-owned Rotunda generator in this proof process; compare it with the exact test-measured baseline and compare per-view renderer.calls/triangles pairwise across the before/after production-browser JSON summaries",
   };
 }
 
@@ -250,9 +252,10 @@ try {
       pageErrors: pageErrors.length,
     },
     evidenceSeparation: {
-      measured: "triangle, mesh, renderer, collision, player-position, and frame-cost values are measured from production runtime/generated geometry in this proof run",
-      derived: "stair rise/run, terrace elevation, and collision alignment derive from the shared Lawn physical-section constants consumed by renderer and collision",
-      inferred: "fanlight muntin subdivision, handrail post spacing, riser shade contrast, and simplified baluster rhythm are inferred walking-scale construction cues not claimed as HABS-exact joinery",
+      measured: "renderer, collision, player-position, and frame-cost values are measured in the production browser; Rotunda mesh/triangle cost is measured exactly from the lane-owned generator in this proof process; lidar height/dome evidence remains the in-repo measured massing constraint",
+      derived: "stair rise/run, terrace elevation, collision alignment, portico shaft height, dome springing/rise, and bounded aperture depth derive from the shared Lawn/HSR constants consumed by renderer and tests",
+      photoBacked: "front upper sash openings, pedimented lower window/door heads, passage arches in the lower south terrace, horizontal dome courses, and the dark low crown skylight are restrained readings of the fixed full-size reference photograph inspected for this lane",
+      inferred: "exact sash bar spacing, small pediment projection depths, passage width, dentil shadow depth, and dome-course tint strength are bounded walking-scale construction interpretations, not claimed carving-level or HABS-exact joinery",
     },
     rotundaCost,
     rendererDrawCallRegressionGuard: {
