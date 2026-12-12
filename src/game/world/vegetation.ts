@@ -93,11 +93,11 @@ const CONSOLIDATED_CANOPY_SHAPE_CODES: Record<CanopyArchetype, number> = {
   rounded: 2,
   upright: 3,
 };
-// Wolf Josey / UVA Lawn Tree Framework Plan species evidence aligns only
-// n3465657217 with the red-maple circle in this ordered pilot sequence.  The
-// neighboring ash-aligned trees remain procedural rather than receiving an
-// invented maple silhouette.
-export const LEAFSET027_PHOTO_PILOT_TREE_IDS = ["n3465657217"] as const;
+// Wolf Josey / UVA Lawn Tree Framework Plan species evidence aligns exactly
+// these three OSM trees with the inventoried red-maple cohort in this ordered
+// pilot sequence. The neighboring ash-aligned trees remain procedural rather
+// than receiving an invented maple silhouette.
+export const LEAFSET027_PHOTO_PILOT_TREE_IDS = ["n3465657217", "n3465657194", "n3465656975"] as const;
 
 type TreeBand = 0 | 1 | 2 | 3;
 

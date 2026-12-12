@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-const LANE_ID = "r1leafset1-coherent-photo";
+const LANE_ID = "r1leafsetexpand1-species-safe-photo";
 const LOCK_DIR = "/tmp/uva-browser-proof.lock";
 const HEAVY_VALIDATION_LOCK_DIR = "/tmp/uva-heavy-validation.lock";
 const LOCK_OWNER = path.join(LOCK_DIR, "owner");
@@ -93,6 +93,33 @@ const VIEWS = [
     note: "28m reverse pilot crown view toward measured n3465657217",
   },
   {
+    id: "west-lawn-redmaple-7194-close21",
+    camera: [-66.00, 80.50],
+    groundY: 1.235,
+    yaw: -3.1029645348,
+    target: [-65.20, 101.20],
+    pilot: true,
+    note: "21m outdoor collision-free walking-scale close crown view centered on red-maple-evidenced n3465657194 along the open west Lawn axis",
+  },
+  {
+    id: "south-lawn-redmaple-6975-close18",
+    camera: [-60.00, 145.00],
+    groundY: 0.095,
+    yaw: -2.3482581489,
+    target: [-47.30, 157.50],
+    pilot: true,
+    note: "18m outdoor walking-scale close crown view centered on red-maple-evidenced n3465656975 from the open west walk",
+  },
+  {
+    id: "upper-lawn-ash-control",
+    camera: [-4.00, 28.00],
+    groundY: 1.41,
+    yaw: 1.3962634022,
+    target: [-32.35, 26.80],
+    pilot: false,
+    note: "upper-Lawn ash control containing procedural n3465657225 and n3465657226",
+  },
+  {
     id: "lawn-axis",
     camera: [-66.1143554513, 156.0728252914],
     groundY: 0.0886487947,
@@ -108,7 +135,7 @@ const VIEWS = [
     yaw: -Math.PI,
     target: [-66.71, 116.93],
     pilot: false,
-    note: "non-pilot vegetation control; material path must remain effectively unchanged",
+    note: "inherited west-Lawn fixed view retained for provenance; now includes activated n3465657194 and is not a non-pilot control",
   },
 ];
 
@@ -361,12 +388,19 @@ if (proofDiscoveredLandmarks.length !== 29) throw new Error(`expected 29 proof l
 await mkdir(outDir, { recursive: true });
 await waitForHeavyValidation();
 await acquireBrowserLock();
-let browser = null;
 let summary = null;
 try {
-  browser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+  async function closeBrowserQuietly(instance) {
+    if (!instance) return;
+    try {
+      await instance.close();
+    } catch {
+      // Browser-crash cleanup is diagnostic-only; the proof must continue or
+      // fail through explicit machine evidence rather than an unhandled close.
+    }
+  }
 
-  async function runVariant(label, photoEnabled, captureViews = true) {
+  async function runVariant(browser, label, photoEnabled, captureViews = true, measureFrameCost = true) {
     await waitForHeavyValidation();
     const consoleErrors = [];
     const pageErrors = [];
@@ -433,6 +467,37 @@ try {
     await menuButton.waitFor({ state: "visible", timeout: 90000 });
     await menuButton.click({ timeout: 60000 });
     await page.waitForTimeout(2500);
+    const uiDecontamination = await page.evaluate(() => {
+      // Browser-proof-only capture hygiene: preserve the primary WebGL canvas
+      // and its required ancestors while hiding transient controls, HUD,
+      // minimap, chat, pause, and status chrome. Production query flags still
+      // govern avatar/NPC visibility and are asserted separately.
+      const canvas = [...globalThis.document.querySelectorAll("canvas")]
+        .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+      if (!canvas) throw new Error("primary WebGL canvas unavailable");
+      canvas.dataset.proofGameCanvas = "true";
+      let hiddenElements = 0;
+      for (const element of globalThis.document.body.querySelectorAll("*")) {
+        if (element !== canvas && !element.contains(canvas) && !canvas.contains(element)) {
+          element.style.visibility = "hidden";
+          hiddenElements += 1;
+        }
+      }
+      const computed = globalThis.getComputedStyle(canvas);
+      return {
+        canvasWidth: canvas.width,
+        canvasHeight: canvas.height,
+        canvasVisibility: computed.visibility,
+        hiddenElements,
+        visibleButtons: [...globalThis.document.querySelectorAll("button")]
+          .filter((element) => globalThis.getComputedStyle(element).visibility !== "hidden").length,
+        visibleCanvases: [...globalThis.document.querySelectorAll("canvas")]
+          .filter((element) => globalThis.getComputedStyle(element).visibility !== "hidden").length,
+      };
+    });
+    if (uiDecontamination.canvasVisibility !== "visible" || uiDecontamination.visibleButtons !== 0 || uiDecontamination.visibleCanvases !== 1) {
+      throw new Error(`proof UI decontamination failed: ${JSON.stringify(uiDecontamination)}`);
+    }
     const views = [];
     if (captureViews) for (const [viewIndex, view] of VIEWS.entries()) {
       const consoleStart = consoleErrors.length;
@@ -441,6 +506,25 @@ try {
         window.__UVA_PERF__?.teleport(camera[0], camera[1], yaw, groundY);
       }, view);
       await page.waitForTimeout(1300);
+      const captureHygiene = await page.evaluate(() => {
+        const canvas = globalThis.document.querySelector("[data-proof-game-canvas='true']");
+        if (!(canvas instanceof HTMLCanvasElement)) throw new Error("tagged proof WebGL canvas unavailable");
+        let hiddenElements = 0;
+        for (const element of globalThis.document.body.querySelectorAll("*")) {
+          if (element !== canvas && !element.contains(canvas) && !canvas.contains(element)) {
+            element.style.visibility = "hidden";
+            hiddenElements += 1;
+          }
+        }
+        return {
+          hiddenElements,
+          visibleButtons: [...globalThis.document.querySelectorAll("button")]
+            .filter((element) => globalThis.getComputedStyle(element).visibility !== "hidden").length,
+          visibleCanvases: [...globalThis.document.querySelectorAll("canvas")]
+            .filter((element) => globalThis.getComputedStyle(element).visibility !== "hidden").length,
+          canvasVisibility: globalThis.getComputedStyle(canvas).visibility,
+        };
+      });
       const file = `${label}-${view.id}.png`;
       const screenshotPath = path.join(outDir, file);
       await page.screenshot({ path: screenshotPath, timeout: 60000 });
@@ -450,16 +534,21 @@ try {
         leafset: window.__UVA_PERF__?.getLeafsetPhotoProofStatus?.() ?? null,
         proofCapture: window.__UVA_PERF__?.getProofCaptureState?.() ?? null,
       }));
-      views.push({
+      const viewResult = {
         ...view,
         file,
         player: state.player,
         renderer: state.renderer,
         leafset: state.leafset,
         proofCapture: state.proofCapture,
+        captureHygiene,
         consoleErrors: consoleErrors.slice(consoleStart),
         pageErrors: pageErrors.slice(pageStart),
-      });
+      };
+      views.push(viewResult);
+      // Per-view machine evidence is incremental by design: even a later
+      // browser/GPU crash leaves each completed fixed view's state beside its PNG.
+      await writeFile(path.join(outDir, `capture-${label}-${view.id}.json`), `${JSON.stringify(viewResult, null, 2)}\n`);
     }
     // Symmetric frame-cost sample at the close pilot crown: same camera, same
     // frame count, same order in each freshly loaded variant.
@@ -469,39 +558,41 @@ try {
     }, close);
     await page.waitForTimeout(captureViews ? 400 : 1800);
     await waitForHeavyValidation();
-    const frameCost = await sampleFrameCost(page);
-    const result = { label, photoEnabled, consoleErrors, pageErrors, views, frameCost };
+    const frameCost = measureFrameCost ? await sampleFrameCost(page) : null;
+    const gpu = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl", { antialias: false, alpha: false });
+      if (!gl) return { renderer: null, vendor: null, webglAvailable: false };
+      const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+      return {
+        webglAvailable: true,
+        renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        vendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+        version: gl.getParameter(gl.VERSION),
+        shadingLanguageVersion: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+      };
+    });
+    const result = { label, photoEnabled, consoleErrors, pageErrors, views, frameCost, gpu, uiDecontamination };
     await page.close();
     return result;
   }
 
-  const base = await runVariant("base", false);
-  const lane = await runVariant("lane", true);
-  // Warmed ABABBAAB frame-cost matrix. The first two visual-proof pages are
-  // already compile/upload warm; the remaining fresh pages warm on the same
-  // close crown before sampling. Reversing the second half exposes host drift
-  // instead of hiding it behind one sequential base/lane comparison.
-  const frameRuns = [
-    { sequence: 1, variant: "base", photoEnabled: false, frameCost: base.frameCost, consoleErrors: base.consoleErrors, pageErrors: base.pageErrors },
-    { sequence: 2, variant: "lane", photoEnabled: true, frameCost: lane.frameCost, consoleErrors: lane.consoleErrors, pageErrors: lane.pageErrors },
-  ];
-  const matrixVariants = [false, true, true, false, false, true];
-  const occurrence = { base: 1, lane: 1 };
-  for (const photoEnabled of matrixVariants) {
-    const variant = photoEnabled ? "lane" : "base";
-    occurrence[variant] += 1;
-    const run = await runVariant(`matrix-${variant}-${occurrence[variant]}`, photoEnabled, false);
-    frameRuns.push({
-      sequence: frameRuns.length + 1,
-      variant,
-      photoEnabled,
-      frameCost: run.frameCost,
-      consoleErrors: run.consoleErrors,
-      pageErrors: run.pageErrors,
-    });
+  // Visual capture is deliberately completed and persisted before any frame
+  // measurement. A GPU/browser failure in the cost matrix therefore cannot
+  // destroy the fixed-view evidence or leave provenance ambiguous.
+  let base;
+  let lane;
+  let visualBrowser = null;
+  try {
+    visualBrowser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+    base = await runVariant(visualBrowser, "base", false, true, false);
+    await writeFile(path.join(outDir, "base-visual-result.json"), `${JSON.stringify(base, null, 2)}\n`);
+    lane = await runVariant(visualBrowser, "lane", true, true, false);
+    await writeFile(path.join(outDir, "lane-visual-result.json"), `${JSON.stringify(lane, null, 2)}\n`);
+  } finally {
+    await closeBrowserQuietly(visualBrowser);
   }
 
-  const analysisPage = await browser.newPage({ viewport: { width: 320, height: 200 } });
   const pairInputs = [];
   for (const view of VIEWS) {
     pairInputs.push({
@@ -510,8 +601,16 @@ try {
       lane: (await readFile(path.join(outDir, `lane-${view.id}.png`))).toString("base64"),
     });
   }
-  const pixels = await analyzeImagePairs(analysisPage, pairInputs);
-  await analysisPage.close();
+  let pixels;
+  let analysisBrowser = null;
+  try {
+    analysisBrowser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+    const analysisPage = await analysisBrowser.newPage({ viewport: { width: 320, height: 200 } });
+    pixels = await analyzeImagePairs(analysisPage, pairInputs);
+    await analysisPage.close();
+  } finally {
+    await closeBrowserQuietly(analysisBrowser);
+  }
 
   const rendererDeltas = VIEWS.map((view, index) => {
     const before = base.views[index].renderer ?? {};
@@ -530,25 +629,129 @@ try {
   });
   const closePixels = pixels["upper-lawn-pilot-close24"];
   const reversePixels = pixels["upper-lawn-pilot-reverse28"];
-  const controlPixels = pixels["canonical-vegetation-control"];
+  const maple194Pixels = pixels["west-lawn-redmaple-7194-close21"];
+  const maple975Pixels = pixels["south-lawn-redmaple-6975-close18"];
+  const canonicalPixels = pixels["canonical-vegetation-control"];
+  const controlPixels = pixels["upper-lawn-ash-control"];
   // Whole-image edge density is physically misleading here: larger coherent
   // holes can lower raw pixel energy while improving the crown.  The gate
   // therefore uses foliage-mask transition density and intra-foliage luminance
   // gradients in the crown crop; these measure leaf-scale silhouette/vein
   // structure rather than rewarding either sky noise or giant flat plates.
-  const detailIncrease = Math.max(
-    closePixels.crown.foliageEdgeIncrease,
-    closePixels.crown.foliageInteriorGradientIncrease,
+  const crownDetailIncrease = (viewPixels) => Math.max(
+    viewPixels.crown.foliageEdgeIncrease,
+    viewPixels.crown.foliageInteriorGradientIncrease,
   );
-  const reverseDetailIncrease = Math.max(
-    reversePixels.crown.foliageEdgeIncrease,
-    reversePixels.crown.foliageInteriorGradientIncrease,
-  );
+  const detailIncrease = crownDetailIncrease(closePixels);
+  const reverseDetailIncrease = crownDetailIncrease(reversePixels);
+  const maple194DetailIncrease = crownDetailIncrease(maple194Pixels);
+  const maple975DetailIncrease = crownDetailIncrease(maple975Pixels);
   const rendererPass = rendererDeltas.every((delta) => delta.calls === 0 && delta.triangles === 0 && delta.geometries === 0 && delta.programs === 0 && delta.lights === 0 && delta.textures <= 1);
-  const baseFrameRuns = frameRuns.filter((run) => run.variant === "base");
-  const laneFrameRuns = frameRuns.filter((run) => run.variant === "lane");
-  const runP50s = (runs) => runs.map((run) => run.frameCost.webglRenderCpu.p50Ms);
-  const runWallP50s = (runs) => runs.map((run) => run.frameCost.wall.p50Ms);
+
+  // Machine-consumable visual results are durable before frame sampling starts.
+  // The final proof JSON later supersedes this file with the frame matrix; this
+  // pre-frame artifact is the crash/recovery provenance required for visual acceptance.
+  await writeFile(path.join(outDir, "visual-machine-results.json"), `${JSON.stringify({
+    schemaVersion: 1,
+    phase: "visual-machine-complete-frame-pending",
+    generatedAt: new Date().toISOString(),
+    rendererPass,
+    rendererDeltas,
+    pixelGates: {
+      pilotCloseDetailIncrease: round(detailIncrease, 5),
+      pilotReverseDetailIncrease: round(reverseDetailIncrease, 5),
+      redmaple194CloseDetailIncrease: round(maple194DetailIncrease, 5),
+      redmaple975CloseDetailIncrease: round(maple975DetailIncrease, 5),
+      upperLawnAshControlCenterMeanAbsDiff: round(controlPixels.centerDiff.meanAbsDiff, 5),
+      upperLawnAshControlCenterChangedPixelShare: round(controlPixels.centerDiff.changedPixelShare, 5),
+    },
+    captureHygiene: {
+      base: base.uiDecontamination,
+      lane: lane.uiDecontamination,
+      laneViews: lane.views.map((view) => ({ id: view.id, ...view.captureHygiene })),
+    },
+    gpu: { base: base.gpu, lane: lane.gpu },
+    pixels,
+  }, null, 2)}\n`);
+
+  async function runFrameSession(label, photoEnabled) {
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      let sessionBrowser = null;
+      try {
+        sessionBrowser = await chromium.launch({ headless: true, args: VULKAN_ARGS });
+        let timeout = null;
+        const run = await Promise.race([
+          runVariant(sessionBrowser, label, photoEnabled, false, true),
+          new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error(`frame browser session timed out after 45s for ${label}`)), 45_000);
+          }),
+        ]).finally(() => clearTimeout(timeout));
+        await closeBrowserQuietly(sessionBrowser);
+        sessionBrowser = null;
+        return {
+          ...run,
+          frameSession: {
+            mode: "fresh-short-browser-session",
+            attempt,
+            restartedAfterBrowserFailure: attempt > 1,
+            priorFailure: attempt > 1 ? String(lastError) : null,
+            finalFailure: null,
+          },
+        };
+      } catch (error) {
+        lastError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        await closeBrowserQuietly(sessionBrowser);
+      }
+    }
+    return {
+      label,
+      photoEnabled,
+      consoleErrors: [],
+      pageErrors: [],
+      views: [],
+      frameCost: null,
+      gpu: null,
+      uiDecontamination: null,
+      frameSession: {
+        mode: "fresh-short-browser-session",
+        attempt: 2,
+        restartedAfterBrowserFailure: true,
+        priorFailure: null,
+        finalFailure: String(lastError),
+      },
+    };
+  }
+
+  // Warmed ABABBAAB frame-cost matrix. Every sample uses a fresh short browser
+  // session so a real-GPU/Vulkan browser crash is isolated, retried once, and
+  // recorded instead of destroying completed visual evidence. The sequence is
+  // still symmetric and interleaved: ABAB followed by reversed BAAB.
+  const frameRuns = [];
+  const matrixVariants = [false, true, false, true, true, false, false, true];
+  const occurrence = { base: 0, lane: 0 };
+  for (const photoEnabled of matrixVariants) {
+    const variant = photoEnabled ? "lane" : "base";
+    occurrence[variant] += 1;
+    const run = await runFrameSession(`matrix-${variant}-${occurrence[variant]}`, photoEnabled);
+    frameRuns.push({
+      sequence: frameRuns.length + 1,
+      variant,
+      photoEnabled,
+      frameCost: run.frameCost,
+      consoleErrors: run.consoleErrors,
+      pageErrors: run.pageErrors,
+      gpu: run.gpu,
+      frameSession: run.frameSession,
+    });
+    await writeFile(path.join(outDir, "frame-matrix-progress.json"), `${JSON.stringify({ generatedAt: new Date().toISOString(), frameRuns }, null, 2)}\n`);
+  }
+
+  const validFrameRuns = frameRuns.filter((run) => run.frameCost);
+  const baseFrameRuns = validFrameRuns.filter((run) => run.variant === "base");
+  const laneFrameRuns = validFrameRuns.filter((run) => run.variant === "lane");
+  const runP50s = (runs) => runs.filter((run) => run.frameCost).map((run) => run.frameCost.webglRenderCpu.p50Ms);
+  const runWallP50s = (runs) => runs.filter((run) => run.frameCost).map((run) => run.frameCost.wall.p50Ms);
   const halfDelta = (runs) => {
     const bases = runP50s(runs.filter((run) => run.variant === "base"));
     const lanes = runP50s(runs.filter((run) => run.variant === "lane"));
@@ -556,15 +759,19 @@ try {
   };
   const frameMatrix = {
     order: frameRuns.map((run) => run.variant === "base" ? "A" : "B").join(""),
-    orderNote: "A=procedural base, B=LeafSet027 lane; ABAB followed by reversed BAAB",
+    orderNote: "A=same-build donor-off procedural control, B=LeafSet027 lane; ABAB followed by reversed BAAB; donor-off is not the expansion baseline",
+    validSamples: validFrameRuns.length,
+    attemptedSamples: frameRuns.length,
+    browserRestartedSamples: frameRuns.filter((run) => run.frameSession?.restartedAfterBrowserFailure).length,
     runs: frameRuns.map((run) => ({
       sequence: run.sequence,
       variant: run.variant,
-      webglMeanMs: run.frameCost.webglRenderCpu.meanMs,
-      webglP50Ms: run.frameCost.webglRenderCpu.p50Ms,
-      webglP95Ms: run.frameCost.webglRenderCpu.p95Ms,
-      wallP50Ms: run.frameCost.wall.p50Ms,
-      wallP95Ms: run.frameCost.wall.p95Ms,
+      webglMeanMs: run.frameCost?.webglRenderCpu.meanMs ?? null,
+      webglP50Ms: run.frameCost?.webglRenderCpu.p50Ms ?? null,
+      webglP95Ms: run.frameCost?.webglRenderCpu.p95Ms ?? null,
+      wallP50Ms: run.frameCost?.wall.p50Ms ?? null,
+      wallP95Ms: run.frameCost?.wall.p95Ms ?? null,
+      frameSession: run.frameSession,
     })),
     base: {
       samples: baseFrameRuns.length,
@@ -587,19 +794,34 @@ try {
   const frameMedianRelative = frameMedianDelta / Math.max(0.001, frameMatrix.base.medianRunP50Ms);
   const frameWallMedianDelta = frameMatrix.lane.medianWallP50Ms - frameMatrix.base.medianWallP50Ms;
   const strictBudgetMs = Math.min(1, frameMatrix.base.medianRunP50Ms * 0.05);
-  const frameCostPass = frameMedianDelta <= strictBudgetMs;
-  const matrixErrorCount = frameRuns.reduce((sum, run) => sum + run.consoleErrors.length + run.pageErrors.length, 0);
+  const frameCostPass = validFrameRuns.length === frameRuns.length && frameRuns.length === matrixVariants.length && frameMedianDelta <= strictBudgetMs;
+  const frameInfrastructureFailureCount = frameRuns.length - validFrameRuns.length;
+  const matrixErrorCount = frameRuns.reduce((sum, run) => sum + run.consoleErrors.length + run.pageErrors.length, 0) + frameInfrastructureFailureCount;
+  const visualErrorCount = base.consoleErrors.length + base.pageErrors.length + lane.consoleErrors.length + lane.pageErrors.length;
   const machineGates = {
-    rendererDeltasExact: rendererPass,
-    zeroConsoleAndPageErrors: matrixErrorCount === 0,
+    // In the donor-off control the atlas is deliberately never fetched, so a
+    // +1 texture entry is a control artifact rather than expansion cost. Exact
+    // expansion renderer deltas are accepted only against the literal
+    // pre-expansion lane-on build comparison required by comparisonProvenance.
+    rendererDeltasExactExceptControlAtlasTexture: rendererPass,
+    zeroConsoleAndPageErrors: matrixErrorCount === 0 && visualErrorCount === 0,
+    realNvidiaVulkanGpu: Boolean(lane.gpu?.renderer?.includes("NVIDIA") && lane.gpu?.renderer?.includes("Vulkan") && !lane.gpu?.renderer?.includes("SwiftShader")),
     pilotHighFrequencyDetailIncrease: detailIncrease > 0.035 || reverseDetailIncrease > 0.035,
+    expandedRedMapleHighFrequencyDetailIncrease: maple194DetailIncrease > 0.035 && maple975DetailIncrease > 0.035,
     noMeasuredRectangularGridArtifactIncrease:
       closePixels.center.lane.axisAlignedEdgeShare <= closePixels.center.base.axisAlignedEdgeShare * 1.18 + 0.015
       && closePixels.center.lane.flatPlateBlockShare <= closePixels.center.base.flatPlateBlockShare + 0.015,
-    nonPilotControlEffectivelyUnchanged: controlPixels.centerDiff.meanAbsDiff < 0.018 && controlPixels.centerDiff.changedPixelShare < 0.12,
+    upperLawnAshControlEffectivelyUnchanged: controlPixels.centerDiff.meanAbsDiff < 0.018 && controlPixels.centerDiff.changedPixelShare < 0.12,
     frameCostWithinStrictSymmetricBudget: frameCostPass,
     leafsetTextureActiveInLane: lane.views[0].leafset?.status === "active" && lane.views[0].leafset?.texture?.width === 512 && lane.views[0].leafset?.texture?.height === 512,
-    proofStateHidden: lane.views.every((view) => view.proofCapture?.proofHideLocalAvatar === true && view.proofCapture?.proofHideNpcs === true),
+    proofStateHidden: lane.views.every((view) => view.proofCapture?.proofHideLocalAvatar === true
+      && view.proofCapture?.proofHideNpcs === true
+      && view.captureHygiene?.visibleButtons === 0
+      && view.captureHygiene?.visibleCanvases === 1
+      && view.captureHygiene?.canvasVisibility === "visible")
+      && lane.uiDecontamination?.visibleButtons === 0
+      && lane.uiDecontamination?.visibleCanvases === 1
+      && lane.uiDecontamination?.canvasVisibility === "visible",
   };
   const failedGates = Object.entries(machineGates).filter(([, pass]) => pass !== true).map(([gate]) => gate);
   summary = {
@@ -617,6 +839,8 @@ try {
       proofState: "preseeded all-landmarks no-NPC/no-local-avatar; ARIA status overlays hidden for material proof",
       chromiumArgs: VULKAN_ARGS,
       browserLock: LOCK_DIR,
+      controlGpu: base.gpu,
+      laneGpu: lane.gpu,
     },
     donor: {
       file: "LeafSet027_1K-JPG.zip",
@@ -624,24 +848,33 @@ try {
       sha256: "d11ec35227d921e422b69279a12b94dfbe65d2f168511d472fc97e530d961f0e",
       license: "ambientCG CC0; credit retained in generated LICENSE file",
     },
+    comparisonProvenance: {
+      donorOffDonorOn: "Same-build uvaLeafsetPhoto=0/1 comparison isolates photographic-donor activation. For n3465657194 and n3465656975 it is semantically equivalent to the pre-expansion procedural appearance only because the candidate source delta is confined to pilot ID ownership; it is not a literal pre-expansion build capture.",
+      expansionBaselineRequirement: "A literal before/after expansion comparison must pair this candidate lane-on capture with a lane-on capture from the pre-expansion build using this same proof-view version. That comparison is also required for exact zero texture/network/renderer deltas because the donor-off control intentionally omits the already-baselined atlas fetch.",
+      canonicalWestLawnNote: "The inherited canonical-vegetation-control fixed camera is retained for provenance, but it looks toward the newly activated n3465657194 area and is therefore no longer treated as a non-pilot control.",
+    },
     machineGates,
     failedGates,
     rendererDeltas,
     frameCost: {
-      discipline: "warmed ABABBAAB fresh-page symmetric matrix in one Chromium process; host drift is reported by half and sequence rather than hidden",
+      discipline: "warmed ABABBAAB symmetric matrix; each sample uses a fresh short Chromium session with one recorded restart retry so browser/GPU crashes cannot destroy completed visual evidence; host drift is reported by half and sequence rather than hidden",
       strictBudgetMs: round(strictBudgetMs, 4),
       webglMedianDeltaMs: round(frameMedianDelta, 4),
       webglMedianRelativeDelta: round(frameMedianRelative, 5),
       wallMedianDeltaMs: round(frameWallMedianDelta, 4),
       matrix: frameMatrix,
-      visualBase: base.frameCost,
+      visualDonorOff: base.frameCost,
       visualLane: lane.frameCost,
     },
     pixelGates: {
       pilotCloseDetailIncrease: round(detailIncrease, 5),
       pilotReverseDetailIncrease: round(reverseDetailIncrease, 5),
-      controlCenterMeanAbsDiff: round(controlPixels.centerDiff.meanAbsDiff, 5),
-      controlCenterChangedPixelShare: round(controlPixels.centerDiff.changedPixelShare, 5),
+      redmaple194CloseDetailIncrease: round(maple194DetailIncrease, 5),
+      redmaple975CloseDetailIncrease: round(maple975DetailIncrease, 5),
+      upperLawnAshControlCenterMeanAbsDiff: round(controlPixels.centerDiff.meanAbsDiff, 5),
+      upperLawnAshControlCenterChangedPixelShare: round(controlPixels.centerDiff.changedPixelShare, 5),
+      canonicalWestLawnCenterMeanAbsDiff: round(canonicalPixels.centerDiff.meanAbsDiff, 5),
+      canonicalWestLawnCenterChangedPixelShare: round(canonicalPixels.centerDiff.changedPixelShare, 5),
       rectangularArtifactMetricNote: "axisAlignedEdgeShare and flatPlateBlockShare are machine screening metrics only; full-size human visual inspection remains authoritative",
     },
     pixels,
@@ -654,9 +887,11 @@ try {
     rendererDeltas: rendererDeltas.map(({ id, calls, triangles, geometries, programs, textures, lights }) => ({ id, calls, triangles, geometries, programs, textures, lights })),
     detailIncrease: summary.pixelGates.pilotCloseDetailIncrease,
     reverseDetailIncrease: summary.pixelGates.pilotReverseDetailIncrease,
-    controlDiff: {
-      meanAbsDiff: summary.pixelGates.controlCenterMeanAbsDiff,
-      changedPixelShare: summary.pixelGates.controlCenterChangedPixelShare,
+    redmaple194DetailIncrease: summary.pixelGates.redmaple194CloseDetailIncrease,
+    redmaple975DetailIncrease: summary.pixelGates.redmaple975CloseDetailIncrease,
+    ashControlDiff: {
+      meanAbsDiff: summary.pixelGates.upperLawnAshControlCenterMeanAbsDiff,
+      changedPixelShare: summary.pixelGates.upperLawnAshControlCenterChangedPixelShare,
     },
     frameCost: {
       baseP50: frameMatrix.base.medianRunP50Ms,
@@ -674,7 +909,6 @@ try {
     pageErrors: base.pageErrors.length + lane.pageErrors.length,
   }, null, 2));
 } finally {
-  if (browser) await browser.close();
   await releaseBrowserLock();
 }
 process.exit(summary?.ok ? 0 : 1);
