@@ -876,7 +876,8 @@ describe("instanced leaf-card vegetation", () => {
     vegetation.updateView(18, 18);
     const detailed = instancedMeshes(vegetation.group, "tree-canopies-");
     const far = instancedMeshes(vegetation.group, "tree-far-canopies-");
-    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(6);
+    // One-cell vegetation now carries 3 legacy/LOD families plus exactly 3 winter LOD tier meshes; only one seasonal wood representation is populated.
+    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(9);
     expect(detailed.some((mesh) => mesh.visible)).toBe(true);
     expect(far.every((mesh) => !mesh.visible)).toBe(true);
     expect(detailed.every((mesh) => geometryTriangles(mesh.geometry) === CANOPY_CARD_COUNTS.high * 2)).toBe(true);
@@ -893,7 +894,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(detailed.every((mesh) => !mesh.visible)).toBe(true);
     expect(far.some((mesh) => mesh.visible)).toBe(true);
     const low = visibleTreeCost(vegetation.group);
-    console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: 6 })}`);
+    console.info(`vegetation-leaf-quality-cost ${JSON.stringify({ high, medium, low, treeMeshObjects: instancedMeshes(vegetation.group, "tree-").length })}`);
 
     expect(high).toEqual({ objects: 4, triangles: 1488 });
     expect(medium).toEqual({ objects: 4, triangles: 990 });
@@ -901,7 +902,7 @@ describe("instanced leaf-card vegetation", () => {
     expect(medium.triangles).toBeLessThan(high.triangles);
     expect(low.triangles).toBeLessThan(medium.triangles);
     expect(low.objects).toBeLessThan(high.objects);
-    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(6);
+    expect(instancedMeshes(vegetation.group, "tree-")).toHaveLength(9);
     vegetation.dispose();
   });
 

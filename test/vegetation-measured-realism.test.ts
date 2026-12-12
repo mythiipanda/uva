@@ -150,7 +150,8 @@ describe("measured vegetation realism", () => {
       if (object instanceof THREE.InstancedMesh) allInstanced.push(object);
     });
 
-    expect(allInstanced.length).toBeLessThanOrEqual(186);
+    // R1WINTERLOD1 adds exactly 3 shared winter LOD instanced meshes to each of the 30 production tree cells; these are seasonal tier carriers, not simultaneous extra winter draw calls.
+    expect(allInstanced.length).toBeLessThanOrEqual(276);
     expect(trunks.length).toBe(far.length);
     expect(detailed.length).toBe(far.length * 3);
     expect(detailed.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(trunks.reduce((sum, mesh) => sum + mesh.count, 0));
