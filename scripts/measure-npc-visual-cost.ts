@@ -8,6 +8,7 @@ interface Cost {
   triangles: number;
   geometries: number;
   materials: number;
+  textures: number;
 }
 
 interface CostReport {
@@ -31,6 +32,7 @@ function measure(root: THREE.Object3D, visibleOnly: boolean): Cost {
   let triangles = 0;
   const geometries = new Set<string>();
   const materials = new Set<string>();
+  const textures = new Set<string>();
 
   const visit = (object: THREE.Object3D, parentVisible: boolean): void => {
     const visible = parentVisible && object.visible;
@@ -42,14 +44,19 @@ function measure(root: THREE.Object3D, visibleOnly: boolean): Cost {
         triangles += object.geometry.index ? object.geometry.index.count / 3 : position.count / 3;
         geometries.add(object.geometry.uuid);
         const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of objectMaterials) materials.add(material.uuid);
+        for (const material of objectMaterials) {
+          materials.add(material.uuid);
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture) textures.add(value.uuid);
+          }
+        }
       }
     }
     for (const child of object.children) visit(child, visible);
   };
 
   visit(root, true);
-  return { objects, meshes, triangles, geometries: geometries.size, materials: materials.size };
+  return { objects, meshes, triangles, geometries: geometries.size, materials: materials.size, textures: textures.size };
 }
 
 function speedForKind(kind: NpcKind): number {
@@ -162,6 +169,7 @@ const report = {
     triangles: "geometry triangles",
     geometries: "unique geometry instances",
     materials: "unique material instances",
+    textures: "unique texture instances",
   },
   perNpc: Object.fromEntries(kinds.map((kind) => [kind, measureKind(kind)])),
   ambientCoreWorstCase: {
@@ -180,4 +188,56 @@ const report = {
   ambientCoreDetailSyncCpu: measureSyncCpu(ambientCore),
 };
 
-console.log(JSON.stringify(report, null, 2));
+const zeroCostRegressionCeilings = {
+  ambientDetailVisibleTriangles: 9318,
+  ambientDetailVisibleMeshes: 39,
+  ambientDetailVisibleMaterials: 3,
+  ambientDetailVisibleTextures: 0,
+  detailGeometryCacheEntries: 76,
+  silhouetteGeometryCacheEntries: 21,
+  strideFrameCacheEntries: 4,
+  estimatedAttributeBytes: 2276424,
+  syncMicrosecondsPerNpcFrame: 0.55,
+} as const;
+
+const zeroCostRegressionViolations: string[] = [];
+const detail = report.ambientCoreWorstCase.detailVisible;
+if (detail.triangles > zeroCostRegressionCeilings.ambientDetailVisibleTriangles) {
+  zeroCostRegressionViolations.push(`ambient detail triangles ${detail.triangles} exceed ${zeroCostRegressionCeilings.ambientDetailVisibleTriangles}`);
+}
+if (detail.meshes > zeroCostRegressionCeilings.ambientDetailVisibleMeshes) {
+  zeroCostRegressionViolations.push(`ambient detail meshes ${detail.meshes} exceed ${zeroCostRegressionCeilings.ambientDetailVisibleMeshes}`);
+}
+if (detail.materials > zeroCostRegressionCeilings.ambientDetailVisibleMaterials) {
+  zeroCostRegressionViolations.push(`ambient detail materials ${detail.materials} exceed ${zeroCostRegressionCeilings.ambientDetailVisibleMaterials}`);
+}
+if (detail.textures > zeroCostRegressionCeilings.ambientDetailVisibleTextures) {
+  zeroCostRegressionViolations.push(`ambient detail textures ${detail.textures} exceed ${zeroCostRegressionCeilings.ambientDetailVisibleTextures}`);
+}
+if (report.sharedCacheAfterWorstCase.detailGeometries > zeroCostRegressionCeilings.detailGeometryCacheEntries) {
+  zeroCostRegressionViolations.push(`detail geometry cache entries ${report.sharedCacheAfterWorstCase.detailGeometries} exceed ${zeroCostRegressionCeilings.detailGeometryCacheEntries}`);
+}
+if (report.sharedCacheAfterWorstCase.silhouetteGeometries > zeroCostRegressionCeilings.silhouetteGeometryCacheEntries) {
+  zeroCostRegressionViolations.push(`silhouette geometry cache entries ${report.sharedCacheAfterWorstCase.silhouetteGeometries} exceed ${zeroCostRegressionCeilings.silhouetteGeometryCacheEntries}`);
+}
+if (report.sharedCacheAfterWorstCase.strideFrames > zeroCostRegressionCeilings.strideFrameCacheEntries) {
+  zeroCostRegressionViolations.push(`stride frame cache entries ${report.sharedCacheAfterWorstCase.strideFrames} exceed ${zeroCostRegressionCeilings.strideFrameCacheEntries}`);
+}
+if (report.sharedCacheAfterWorstCase.estimatedAttributeBytes > zeroCostRegressionCeilings.estimatedAttributeBytes) {
+  zeroCostRegressionViolations.push(`shared attribute bytes ${report.sharedCacheAfterWorstCase.estimatedAttributeBytes} exceed ${zeroCostRegressionCeilings.estimatedAttributeBytes}`);
+}
+if (report.ambientCoreDetailSyncCpu.microsecondsPerNpcFrame > zeroCostRegressionCeilings.syncMicrosecondsPerNpcFrame) {
+  zeroCostRegressionViolations.push(`NPC sync cost ${report.ambientCoreDetailSyncCpu.microsecondsPerNpcFrame}us/NPC/frame exceeds ${zeroCostRegressionCeilings.syncMicrosecondsPerNpcFrame}`);
+}
+
+const output = {
+  ...report,
+  zeroCostRegression: {
+    ceilings: zeroCostRegressionCeilings,
+    violations: zeroCostRegressionViolations,
+    pass: zeroCostRegressionViolations.length === 0,
+  },
+};
+
+console.log(JSON.stringify(output, null, 2));
+if (zeroCostRegressionViolations.length > 0) process.exitCode = 1;
