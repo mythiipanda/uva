@@ -9,6 +9,13 @@ export const BRICK_DARK = 0x6a3c34;
 // metadata before shading; the mortar key identifies only target joint ribbons.
 export const CENTRAL_UNIT_PAVER_FIELD_KEY = 0x874f47;
 export const CENTRAL_UNIT_PAVER_MORTAR_KEY = 0x5e3c38;
+// Exact-owner routing keys for the two directly evidenced central herringbone
+// pilot ways. They are semantic ownership keys only: dimensions and physical
+// construction continue to come from the existing runtime lattice, while the
+// negative-red metadata subtype below prevents width/lattice coincidences on
+// other central ways from activating herringbone.
+export const CENTRAL_UNIT_PAVER_HERRINGBONE_FIELD_KEY = 0x895048;
+export const CENTRAL_UNIT_PAVER_HERRINGBONE_MORTAR_KEY = 0x633f39;
 export const TRIM_WHITE = 0xe4dccf;
 export const COLUMN_WHITE = 0xebe3d4;
 export const CONCRETE = 0xa29e92;
