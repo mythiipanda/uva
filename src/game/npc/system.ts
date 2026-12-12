@@ -278,7 +278,7 @@ export const LAWN_SEATED_SOCIAL_VIGNETTES: readonly StaticSocialVignetteDefiniti
     id: "lawn-north-seated-conversation",
     kind: "sitter",
     purpose: "seated-conversation",
-    center: { space: "lawn-axis", t: 162, l: -16 },
+    center: { space: "lawn-axis", t: 138, l: -5 },
     orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
     members: [
       { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
