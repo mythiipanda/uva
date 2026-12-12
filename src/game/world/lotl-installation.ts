@@ -247,8 +247,11 @@ void main() {
   vec2 centered = vUv * 2.0 - 1.0;
   float radius2 = dot(centered, centered);
   float core = 1.0 - smoothstep(0.018, 0.16, radius2);
-  float halo = 1.0 - smoothstep(0.03, 1.0, radius2);
-  float alpha = (core * 0.88 + halo * 0.34) * uIntensity;
+  // Authored visual calibration, not measured bulb optics: the halo reaches
+  // zero at normalized radius 0.60 (radius-squared 0.36), so high-quality
+  // adjacent halos retain frontal clearance at the authored 105 mm pitch.
+  float halo = 1.0 - smoothstep(0.03, 0.36, radius2);
+  float alpha = min((core * 0.88 + halo * 0.24) * uIntensity, 1.0);
   if (alpha < 0.005) discard;
   vec3 haloColor = vec3(1.0, 0.46, 0.09);
   vec3 coreColor = vec3(1.0, 0.80, 0.42);
@@ -454,7 +457,7 @@ export function createLotlInstallation(
     // than the season-scaled illumination value so winter dusk can warm up while
     // autumn setup remains physically restrained.
     const lampRamp = lotlNightRamp(nightAmount);
-    wireMaterial.opacity = seasonalPresence * (0.1 + lampRamp * 0.34);
+    wireMaterial.opacity = seasonalPresence * (0.16 + lampRamp * 0.28);
     ropeMaterial.opacity = seasonalPresence * (0.02 + lampRamp * 0.865);
   };
 

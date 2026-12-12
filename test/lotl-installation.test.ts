@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
@@ -150,6 +151,28 @@ describe("Lighting of the Lawn evidence-backed layout", () => {
       expect(["measured", "derived", "inferred", "authored"]).toContain(run.evidence.routing);
     }
   });
+  it("keeps the luminous kernel inside the authored walking-scale halo budget", () => {
+    // These source-level gates intentionally pin an authored visual
+    // calibration. They are not evidence of measured mini-light optics; they
+    // prevent the additive halo envelope from silently widening back across
+    // the 105 mm bulb pitch.
+    const source = readFileSync(new URL("../src/game/world/lotl-installation.ts", import.meta.url), "utf8");
+    expect(source).toContain("smoothstep(0.03, 0.36, radius2)");
+    expect(source).toContain("halo * 0.24");
+    expect(source).toContain("min((core * 0.88 + halo * 0.24) * uIntensity, 1.0)");
+    expect(source).toContain("0.16 + lampRamp * 0.28");
+
+    const highBulbScale = 0.125;
+    const haloZeroRadius = 0.6;
+    const coreZeroRadius = Math.sqrt(0.16);
+    expect(highBulbScale * haloZeroRadius).toBeCloseTo(0.075, 6);
+    expect(highBulbScale * haloZeroRadius).toBeLessThanOrEqual(0.095);
+    expect(highBulbScale * coreZeroRadius).toBeCloseTo(0.05, 6);
+    expect(highBulbScale * coreZeroRadius).toBeGreaterThanOrEqual(0.03);
+    expect(highBulbScale * coreZeroRadius).toBeLessThanOrEqual(0.055);
+    expect(layout.miniRuns.every((run) => run.bulbSpacingMeters === 0.105)).toBe(true);
+  });
+
 });
 
 describe("Lighting of the Lawn season and night response", () => {
@@ -213,11 +236,11 @@ describe("Lighting of the Lawn season and night response", () => {
     const winterDayWire = opacityOf(installation.group, "lotl-wire");
     const winterDayRope = opacityOf(installation.group, "lotl-rope");
     expect(installation.illumination).toBe(0);
-    expect(winterDayWire).toBeCloseTo(0.1, 5);
+    expect(winterDayWire).toBeCloseTo(0.16, 5);
     expect(winterDayRope).toBeCloseTo(0.02, 5);
 
     installation.setSeason("autumn");
-    expect(opacityOf(installation.group, "lotl-wire")).toBeCloseTo(0.045, 5);
+    expect(opacityOf(installation.group, "lotl-wire")).toBeCloseTo(0.072, 5);
     expect(opacityOf(installation.group, "lotl-rope")).toBeCloseTo(0.009, 5);
 
     installation.setSeason("winter");
@@ -243,10 +266,10 @@ describe("Lighting of the Lawn season and night response", () => {
     expect(high.drawCalls).toBe(3);
     expect(medium.drawCalls).toBe(3);
     expect(low.drawCalls).toBe(3);
-    expect(high.totalTriangles).toBeLessThan(45_000);
+    expect(high.totalTriangles).toBe(20_548);
     expect(medium.totalTriangles).toBeLessThan(high.totalTriangles * 0.65);
     expect(low.totalTriangles).toBeLessThan(medium.totalTriangles * 0.7);
-    expect(high.estimatedGeometryBytes).toBeLessThan(800_000);
+    expect(high.estimatedGeometryBytes).toBe(538_948);
     expect(medium.estimatedGeometryBytes).toBeLessThan(high.estimatedGeometryBytes);
     expect(low.estimatedGeometryBytes).toBeLessThan(medium.estimatedGeometryBytes);
     expect(residentMeshCost(installation.group)).toEqual({ objects: 3, triangles: high.totalTriangles });
