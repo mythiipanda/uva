@@ -22,6 +22,7 @@ export interface LotlInstallation {
   setQuality(level: QualityLevel): void;
   setSeason(season: Season): void;
   setNightAmount(nightAmount: number): void;
+  setCameraFocalPixels(focalPixels: number): void;
   dispose(): void;
 }
 
@@ -66,6 +67,24 @@ export function lotlNightRamp(nightAmount: number): number {
 
 export function lotlIllumination(season: Season, nightAmount: number): number {
   return lotlSeasonalPresence(season) * lotlNightRamp(nightAmount);
+}
+
+export const LOTL_MINIMUM_FULL_QUAD_PIXELS = 2;
+// A positive canonical fallback keeps non-browser/unit construction deterministic;
+// GameEngine forwards the real drawing-buffer focal length every frame.
+export const LOTL_DEFAULT_FOCAL_PIXELS = 768.3928507884664;
+
+export function lotlProjectedFullQuadWidthPx(instanceScale: number, focalPixels: number, viewDepth: number): number {
+  return instanceScale * focalPixels / Math.max(0.1, viewDepth);
+}
+
+export function lotlBillboardLodScale(instanceScale: number, focalPixels: number, viewDepth: number): number {
+  return Math.max(1, LOTL_MINIMUM_FULL_QUAD_PIXELS / lotlProjectedFullQuadWidthPx(instanceScale, focalPixels, viewDepth));
+}
+
+export function lotlBillboardEnergyScale(instanceScale: number, focalPixels: number, viewDepth: number): number {
+  const lodScale = lotlBillboardLodScale(instanceScale, focalPixels, viewDepth);
+  return 1 / (lodScale * lodScale);
 }
 
 function hash01(seed: number): number {
@@ -221,15 +240,26 @@ varying vec2 vUv;
 varying float vWarmth;
 varying float vPhase;
 varying float vZone;
+varying float vEnergyScale;
+uniform float uFocalPixels;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv;
   vWarmth = instanceWarmth;
   vPhase = instancePhase;
   vZone = instanceZone;
+  vec4 mvCenter = modelViewMatrix * vec4(instancePosition, 1.0);
+  // Renderer screen-support compensation, not measured bulb optics: unresolved
+  // additive quads are expanded only enough to retain raster support, while
+  // vEnergyScale preserves inverse-area screen energy instead of brightening
+  // each bulb.
+  float widthPx = instanceScale * uFocalPixels / max(0.1, -mvCenter.z);
+  float lodScale = max(1.0, 2.0 / widthPx);
+  vEnergyScale = 1.0 / (lodScale * lodScale);
+  float offsetScale = instanceScale * lodScale;
   vec3 cameraRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 cameraUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  vec3 worldPosition = instancePosition + (cameraRight * position.x + cameraUp * position.y) * instanceScale;
+  vec3 worldPosition = instancePosition + (cameraRight * position.x + cameraUp * position.y) * offsetScale;
   vec4 mvPosition = modelViewMatrix * vec4(worldPosition, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -242,6 +272,7 @@ varying vec2 vUv;
 varying float vWarmth;
 varying float vPhase;
 varying float vZone;
+varying float vEnergyScale;
 #include <fog_pars_fragment>
 void main() {
   vec2 centered = vUv * 2.0 - 1.0;
@@ -251,7 +282,7 @@ void main() {
   // zero at normalized radius 0.60 (radius-squared 0.36), so high-quality
   // adjacent halos retain frontal clearance at the authored 105 mm pitch.
   float halo = 1.0 - smoothstep(0.03, 0.36, radius2);
-  float alpha = min((core * 0.88 + halo * 0.24) * uIntensity, 1.0);
+  float alpha = min((core * 0.88 + halo * 0.24) * uIntensity * vEnergyScale, 1.0);
   if (alpha < 0.005) discard;
   vec3 haloColor = vec3(1.0, 0.46, 0.09);
   vec3 coreColor = vec3(1.0, 0.80, 0.42);
@@ -267,6 +298,7 @@ void main() {
 function createBulbMaterial(): THREE.ShaderMaterial {
   const uniforms = {
     uIntensity: { value: 0 },
+    uFocalPixels: { value: LOTL_DEFAULT_FOCAL_PIXELS },
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
   };
   return new THREE.ShaderMaterial({
@@ -488,6 +520,10 @@ export function createLotlInstallation(
     setNightAmount(nextNightAmount: number) {
       nightAmount = Math.min(1, Math.max(0, nextNightAmount));
       sync();
+    },
+    setCameraFocalPixels(focalPixels: number) {
+      if (!Number.isFinite(focalPixels) || focalPixels <= 0) return;
+      bulbMaterial.uniforms.uFocalPixels!.value = focalPixels;
     },
     dispose() {
       if (variant) {

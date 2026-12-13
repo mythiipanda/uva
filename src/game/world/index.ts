@@ -227,6 +227,7 @@ function composeWorldRenderer(composition: WorldRendererCompositionInput): World
       vegetation.updateTime(elapsedSeconds);
       const night = sky.nightAmount > 0.55;
       vegetation.setNight(night);
+      if (view.cameraFocalPixels !== undefined) lotl?.setCameraFocalPixels(view.cameraFocalPixels);
       lotl?.setNightAmount(sky.nightAmount);
       materials.window.emissiveIntensity = sky.nightAmount * 0.95;
       materials.water.opacity = 0.82 - sky.nightAmount * 0.12;

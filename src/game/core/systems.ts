@@ -10,6 +10,7 @@ export interface WorldViewContext {
   cameraX?: number;
   cameraZ?: number;
   resolutionScale?: number;
+  cameraFocalPixels?: number;
 }
 
 export interface WorldRenderSystem extends DisposableSystem {

@@ -1413,6 +1413,10 @@ export class GameEngine {
         cameraX: this.camera.position.x,
         cameraZ: this.camera.position.z,
         resolutionScale: this.qualityGovernor.status.resolutionScale,
+        // Canvas height is the actual drawing-buffer height after pixel-ratio/
+        // adaptive-resolution changes, so LOTL screen-support compensation
+        // tracks quality and resize without allocating a Vector2 per frame.
+        cameraFocalPixels: this.renderer.domElement.height / (2 * Math.tan(this.camera.fov * Math.PI / 360)),
       });
       if (perfOn) perfAttribution.endPhase("world-render-update");
       if (this.systems.render.consumeShadowRefresh()) {
