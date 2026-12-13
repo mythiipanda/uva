@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import worldJson from "../public/data/world.json";
@@ -6,14 +7,90 @@ import {
   buildRotundaLandmark,
   ROTUNDA_ARCHITECTURAL_HEIGHT_EVIDENCE,
   ROTUNDA_MEASURED_HEIGHT_EVIDENCE,
+  ROTUNDA_PORTICO_ORDER_MODEL,
   ROTUNDA_VERTICAL_PROPORTIONS,
 } from "../src/game/world/landmarks/rotunda";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
 
+interface ScannedTriangle {
+  points: Array<[number, number, number]>;
+  centroid: [number, number, number];
+}
+
+function buildRotundaMesh(): { mesh: THREE.Mesh; dispose: () => void } {
+  const materials = createWorldMaterials();
+  const group = new THREE.Group();
+  buildRotundaLandmark(group, [0, 0], world, materials);
+  const mesh = group.getObjectByName("landmark-rotunda-body") as THREE.Mesh;
+  return { mesh, dispose: () => materials.dispose() };
+}
+
+function scanTriangles(mesh: THREE.Mesh): ScannedTriangle[] {
+  const position = mesh.geometry.getAttribute("position");
+  const cornerCount = mesh.geometry.index?.count ?? position.count;
+  const triangles: ScannedTriangle[] = [];
+  for (let corner = 0; corner + 2 < cornerCount; corner += 3) {
+    const points: Array<[number, number, number]> = [];
+    for (let offset = 0; offset < 3; offset += 1) {
+      const vertexIndex = mesh.geometry.index ? mesh.geometry.index.getX(corner + offset) : corner + offset;
+      points.push([position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)]);
+    }
+    triangles.push({
+      points,
+      centroid: [
+        (points[0]![0] + points[1]![0] + points[2]![0]) / 3,
+        (points[0]![1] + points[1]![1] + points[2]![1]) / 3,
+        (points[0]![2] + points[1]![2] + points[2]![2]) / 3,
+      ],
+    });
+  }
+  return triangles;
+}
+
+function everyPointClose(triangle: ScannedTriangle, axis: 0 | 1 | 2, expected: number, tolerance: number): boolean {
+  return triangle.points.every((point) => Math.abs(point[axis]! - expected) <= tolerance);
+}
+
+interface PairedRectangle {
+  points: Array<[number, number, number]>;
+}
+
+function scannedPointKey(point: [number, number, number]): string {
+  return point.map((value) => value.toFixed(6)).join(",");
+}
+
+function pairTrianglesIntoRectangles(triangles: ScannedTriangle[]): { rectangles: PairedRectangle[]; unpairedTriangles: number } {
+  const used = new Set<number>();
+  const rectangles: PairedRectangle[] = [];
+  for (let first = 0; first < triangles.length; first += 1) {
+    if (used.has(first)) continue;
+    const firstKeys = new Set(triangles[first]!.points.map(scannedPointKey));
+    let partner = -1;
+    for (let candidate = first + 1; candidate < triangles.length; candidate += 1) {
+      if (used.has(candidate)) continue;
+      const shared = triangles[candidate]!.points.filter((point) => firstKeys.has(scannedPointKey(point)));
+      if (shared.length === 2) {
+        partner = candidate;
+        break;
+      }
+    }
+    if (partner < 0) continue;
+    used.add(first);
+    used.add(partner);
+    const unique = new Map<string, [number, number, number]>();
+    for (const point of [...triangles[first]!.points, ...triangles[partner]!.points]) {
+      unique.set(scannedPointKey(point), point);
+    }
+    rectangles.push({ points: [...unique.values()] });
+  }
+  return { rectangles, unpairedTriangles: triangles.length - used.size };
+}
+
 interface RotundaGeometryStats {
   triangles: number;
+  vertices: number;
   meshCount: number;
   minY: number;
   maxY: number;
@@ -33,6 +110,7 @@ function measureRotunda(): RotundaGeometryStats {
   expect(rotunda).toBeTruthy();
 
   let triangles = 0;
+  let vertices = 0;
   let meshCount = 0;
   let minY = Infinity;
   let maxY = -Infinity;
@@ -49,6 +127,7 @@ function measureRotunda(): RotundaGeometryStats {
     const position = child.geometry.getAttribute("position");
     vertexColored ||= child.geometry.hasAttribute("color");
     triangles += (child.geometry.index ? child.geometry.index.count : position.count) / 3;
+    vertices += position.count;
     for (let index = 0; index < position.count; index += 1) {
       const x = position.getX(index);
       const y = position.getY(index);
@@ -66,6 +145,7 @@ function measureRotunda(): RotundaGeometryStats {
   materials.dispose();
   return {
     triangles: Math.round(triangles),
+    vertices,
     meshCount,
     minY,
     maxY,
@@ -177,7 +257,7 @@ describe("Rotunda measured vertical proportions", () => {
     }
     materials.dispose();
 
-    expect(shellTriangles).toBe(840);
+    expect(shellTriangles).toBe(714);
     expect(degenerateTriangles).toBe(0);
     expect(inwardTriangles).toBe(0);
   });
@@ -187,12 +267,251 @@ describe("Rotunda measured vertical proportions", () => {
 
     expect(stats.meshCount).toBe(1);
     expect(stats.vertexColored).toBe(true);
-    // +139 triangles over the pre-R3ROTUNDA1 baseline (9,930) add the measured
-    // south-elevation sash/pedimented-head/passage/dentil-shadow construction
-    // after the simpler evidence-backed crown cap offsets part of that cost.
-    // The single merged mesh and 10,250 Rotunda cap remain unchanged.
-    expect(stats.triangles).toBe(10069);
-    expect(stats.triangles).toBeLessThanOrEqual(10250);
+    // R3PORTICOSHELL1 replaces the rejected continuous shadow beds with
+    // disjoint exposed-gap plates and funds that topology solely through the
+    // bounded 40-to-34 dome-segment redistribution: 10,043 + 72 + 72 - 126.
+    expect(stats.triangles).toBe(10061);
+    expect(stats.triangles).toBeLessThanOrEqual(10069);
+    expect(stats.vertices).toBeLessThanOrEqual(16900);
+  });
+
+  it("emits 36 horizontal block quads and 37 disjoint exposed-gap backing plates without overlap", () => {
+    const { mesh, dispose } = buildRotundaMesh();
+    const triangles = scanTriangles(mesh);
+    const model = ROTUNDA_PORTICO_ORDER_MODEL;
+    const entablatureBaseY = ROTUNDA_VERTICAL_PROPORTIONS.portico.entablatureBaseY;
+    const y0 = entablatureBaseY + 1.14;
+    const y1 = entablatureBaseY + 1.42;
+    const entablatureFaceZ = 12.55 + 0.04 + 6.35 / 2;
+    const backingZ = entablatureFaceZ + 0.015;
+    const frontZ = backingZ + model.horizontalBlockProjectionMeters;
+    const halfWidth = model.horizontalCourseWidthMeters / 2;
+    const inCourse = (triangle: ScannedTriangle, z: number) => (
+      everyPointClose(triangle, 2, z, 0.002)
+      && triangle.points.every(([x, y]) => Math.abs(x) <= halfWidth + 0.01 && y >= y0 - 0.01 && y <= y1 + 0.01)
+    );
+    const frontTriangles = triangles.filter((triangle) => inCourse(triangle, frontZ));
+    const backingTriangles = triangles.filter((triangle) => inCourse(triangle, backingZ));
+    dispose();
+
+    expect(frontTriangles).toHaveLength(model.horizontalBlockCount * 2);
+    expect(backingTriangles).toHaveLength(37 * 2);
+    const spacing = model.horizontalCourseWidthMeters / model.horizontalBlockCount;
+    expect(spacing).toBeCloseTo(0.4167, 3);
+    expect(spacing).toBeLessThan(0.56);
+    const occupiedBays = new Set(frontTriangles.map((triangle) => Math.floor((triangle.centroid[0] + halfWidth) / spacing)));
+    expect(occupiedBays.size).toBe(model.horizontalBlockCount);
+
+    interface CourseRect { key: string; x0: number; x1: number; y0: number; y1: number }
+    const rectKey = (x0: number, x1: number, y0v: number, y1v: number) => [x0, x1, y0v, y1v].map((value) => value.toFixed(4)).join(":");
+    const uniqueRects = (source: ScannedTriangle[]): CourseRect[] => {
+      const rects = new Map<string, CourseRect>();
+      for (const triangle of source) {
+        const xs = triangle.points.map((point) => point[0]);
+        const ys = triangle.points.map((point) => point[1]);
+        const x0v = Math.min(...xs);
+        const x1v = Math.max(...xs);
+        const y0v = Math.min(...ys);
+        const y1v = Math.max(...ys);
+        const key = rectKey(x0v, x1v, y0v, y1v);
+        rects.set(key, { key, x0: x0v, x1: x1v, y0: y0v, y1: y1v });
+      }
+      return [...rects.values()];
+    };
+    const blockRects = uniqueRects(frontTriangles);
+    const gapRects = uniqueRects(backingTriangles);
+    expect(blockRects).toHaveLength(model.horizontalBlockCount);
+    expect(gapRects).toHaveLength(37);
+
+    const interiorGapWidth = spacing - model.horizontalBlockWidthMeters;
+    const gapWidths = gapRects.map((rect) => rect.x1 - rect.x0).sort((a, b) => a - b);
+    expect(gapWidths.slice(0, 2).every((width) => Math.abs(width - interiorGapWidth / 2) < 0.002)).toBe(true);
+    expect(gapWidths.slice(2).every((width) => Math.abs(width - interiorGapWidth) < 0.002)).toBe(true);
+
+    let maxOverlapWidth = 0;
+    for (const backing of gapRects) {
+      for (const block of blockRects) {
+        const overlapX = Math.max(0, Math.min(backing.x1, block.x1) - Math.max(backing.x0, block.x0));
+        const overlapY = Math.max(0, Math.min(backing.y1, block.y1) - Math.max(backing.y0, block.y0));
+        if (overlapY > 0.001) maxOverlapWidth = Math.max(maxOverlapWidth, overlapX);
+      }
+    }
+    expect(maxOverlapWidth).toBeLessThanOrEqual(0.001);
+  });
+
+  it("emits exactly 18 slope-following raking cornice blocks inside each pediment half-span", () => {
+    const { mesh, dispose } = buildRotundaMesh();
+    const triangles = scanTriangles(mesh);
+    const model = ROTUNDA_PORTICO_ORDER_MODEL;
+    const baseY = ROTUNDA_VERTICAL_PROPORTIONS.portico.entablatureTopY;
+    const apexY = ROTUNDA_VERTICAL_PROPORTIONS.portico.pedimentApexY;
+    const halfWidth = 16.7 / 2;
+    const frontZ = 12.55 + 0.03 + 5.8 / 2 + 0.035;
+    const frontTriangles = triangles.filter((triangle) => (
+      everyPointClose(triangle, 2, frontZ, 0.002)
+      && triangle.points.every(([x, y]) => Math.abs(x) <= halfWidth + 0.05 && y >= baseY - 0.2 && y <= apexY + 0.1)
+    ));
+    dispose();
+
+    expect(frontTriangles).toHaveLength(model.rakingBlocksPerSlope * 2 * 2);
+    for (const sign of [-1, 1]) {
+      const slopeTriangles = frontTriangles.filter((triangle) => Math.sign(triangle.centroid[0]) === sign);
+      expect(slopeTriangles).toHaveLength(model.rakingBlocksPerSlope * 2);
+      const residuals = slopeTriangles.map((triangle) => {
+        const edgeY = baseY + (apexY - baseY) * (1 - Math.abs(triangle.centroid[0]) / halfWidth);
+        return triangle.centroid[1] - edgeY;
+      });
+      const meanResidual = residuals.reduce((sum, value) => sum + value, 0) / residuals.length;
+      expect(meanResidual).toBeGreaterThan(-0.13);
+      expect(meanResidual).toBeLessThan(-0.07);
+      expect(Math.max(...residuals.map(Math.abs))).toBeLessThan(0.18);
+      expect(slopeTriangles.every((triangle) => Math.abs(triangle.centroid[0]) < halfWidth)).toBe(true);
+    }
+  });
+
+  it("emits disjoint central raking gaps and crosswise margin strips without block overlap", () => {
+    const { mesh, dispose } = buildRotundaMesh();
+    const triangles = scanTriangles(mesh);
+    const model = ROTUNDA_PORTICO_ORDER_MODEL;
+    const width = 16.7;
+    const baseY = ROTUNDA_VERTICAL_PROPORTIONS.portico.entablatureTopY;
+    const apexY = ROTUNDA_VERTICAL_PROPORTIONS.portico.pedimentApexY;
+    const halfWidth = width / 2;
+    const rise = apexY - baseY;
+    const slopeLength = Math.hypot(halfWidth, rise);
+    const frontZ = 12.55 + 0.03 + 5.8 / 2 + 0.035;
+    const backingZ = frontZ - 0.012;
+    const spacingS = slopeLength / model.rakingBlocksPerSlope;
+    const interiorGapLength = spacingS - model.rakingBlockLengthMeters;
+
+    interface LocalRect {
+      s0: number;
+      s1: number;
+      w0: number;
+      w1: number;
+      length: number;
+      width: number;
+    }
+
+    for (const sign of [-1, 1]) {
+      const tangentX = (-sign * halfWidth) / slopeLength;
+      const tangentY = rise / slopeLength;
+      const inwardX = (-sign * rise) / slopeLength;
+      const inwardY = -halfWidth / slopeLength;
+      const originX = sign * halfWidth + inwardX * model.rakingBlockInsetMeters;
+      const originY = baseY + inwardY * model.rakingBlockInsetMeters + 0.1;
+      const local = (point: [number, number, number]): [number, number] => {
+        const dx = point[0] - originX;
+        const dy = point[1] - originY;
+        return [dx * tangentX + dy * tangentY, dx * inwardX + dy * inwardY];
+      };
+      const rectanglesAt = (z: number): { rects: LocalRect[]; unpairedTriangles: number } => {
+        const planeTriangles = triangles.filter((triangle) => (
+          everyPointClose(triangle, 2, z, 0.002)
+          && triangle.points.some((point) => Math.sign(point[0]) === sign)
+          && triangle.points.every((point) => Math.abs(point[0]) <= halfWidth + 0.25 && point[1] >= baseY - 0.25 && point[1] <= apexY + 0.25)
+        ));
+        const paired = pairTrianglesIntoRectangles(planeTriangles);
+        return {
+          unpairedTriangles: paired.unpairedTriangles,
+          rects: paired.rectangles.map((rectangle) => {
+            const localPoints = rectangle.points.map(local);
+            const ss = localPoints.map((point) => point[0]);
+            const ws = localPoints.map((point) => point[1]);
+            const s0 = Math.min(...ss);
+            const s1 = Math.max(...ss);
+            const w0 = Math.min(...ws);
+            const w1 = Math.max(...ws);
+            return { s0, s1, w0, w1, length: s1 - s0, width: w1 - w0 };
+          }),
+        };
+      };
+      const front = rectanglesAt(frontZ);
+      const backing = rectanglesAt(backingZ);
+      expect(front.unpairedTriangles).toBe(0);
+      expect(backing.unpairedTriangles).toBe(0);
+
+      const blocks = front.rects.filter((rect) => Math.abs(rect.length - model.rakingBlockLengthMeters) < 0.006 && Math.abs(rect.width - model.rakingBlockHeightMeters) < 0.004);
+      const centralGaps = backing.rects.filter((rect) => Math.abs(rect.length - interiorGapLength) < 0.006 && Math.abs(rect.width - model.rakingBlockHeightMeters) < 0.004);
+      const marginStrips = backing.rects.filter((rect) => Math.abs(rect.length - slopeLength * 0.94) < 0.025 && Math.abs(rect.width - 0.04) < 0.004);
+      expect(blocks).toHaveLength(model.rakingBlocksPerSlope);
+      expect(centralGaps).toHaveLength(model.rakingBlocksPerSlope - 1);
+      expect(marginStrips).toHaveLength(2);
+      expect(centralGaps.length + marginStrips.length).toBe(19);
+      expect(backing.rects).toHaveLength(19);
+
+      const marginCenters = marginStrips.map((rect) => (rect.w0 + rect.w1) / 2).sort((a, b) => a - b);
+      const expectedOffset = model.rakingBlockHeightMeters / 2 + 0.04 / 2;
+      expect(marginCenters[0]!).toBeCloseTo(-expectedOffset, 3);
+      expect(marginCenters[1]!).toBeCloseTo(expectedOffset, 3);
+
+      for (const backingRect of [...centralGaps, ...marginStrips]) {
+        for (const block of blocks) {
+          const overlapS = Math.max(0, Math.min(backingRect.s1, block.s1) - Math.max(backingRect.s0, block.s0));
+          const overlapW = Math.max(0, Math.min(backingRect.w1, block.w1) - Math.max(backingRect.w0, block.w0));
+          expect(overlapS <= 0.001 || overlapW <= 0.001).toBe(true);
+        }
+      }
+    }
+    dispose();
+  });
+
+  it("emits exactly eight physically offset shallow door panel fields, four per leaf", () => {
+    const { mesh, dispose } = buildRotundaMesh();
+    const triangles = scanTriangles(mesh);
+    const model = ROTUNDA_PORTICO_ORDER_MODEL;
+    const frameZ = ROTUNDA_VERTICAL_PROPORTIONS.drum.radius + 0.12;
+    const backingZ = frameZ + 0.016;
+    const leafZ = frameZ + 0.032;
+    const panelZ = leafZ + model.doorPanelProjectionMeters;
+    const doorY0 = ROTUNDA_VERTICAL_PROPORTIONS.podium.terraceY + 0.12 + 0.04;
+    const panelTriangles = triangles.filter((triangle) => (
+      everyPointClose(triangle, 2, panelZ, 0.002)
+      && Math.abs(triangle.centroid[0]) > 0.1
+      && Math.abs(triangle.centroid[0]) < 1.35
+      && triangle.centroid[1] > doorY0
+      && triangle.centroid[1] < ROTUNDA_VERTICAL_PROPORTIONS.podium.terraceY + 3.95
+    ));
+    dispose();
+
+    expect(panelTriangles).toHaveLength(model.doorPanelFieldCount * 2);
+    expect(panelZ - leafZ).toBeGreaterThanOrEqual(0.004);
+    expect(panelZ).not.toBeCloseTo(backingZ, 5);
+    expect(panelZ - backingZ).toBeGreaterThan(0.02);
+    const panelHeight = (3.75 - 0.18 - 0.18 - 0.11 * 3) / 4;
+    const rowPitch = panelHeight + 0.11;
+    const firstPanelY0 = doorY0 + 0.18;
+    for (const sign of [-1, 1]) {
+      const leafTriangles = panelTriangles.filter((triangle) => Math.sign(triangle.centroid[0]) === sign);
+      expect(leafTriangles).toHaveLength(model.doorPanelRowsPerLeaf * 2);
+      const rows = new Map<number, number>();
+      for (const triangle of leafTriangles) {
+        const row = Math.floor((triangle.centroid[1] - firstPanelY0 + 0.01) / rowPitch);
+        rows.set(row, (rows.get(row) ?? 0) + 1);
+      }
+      expect([...rows.keys()].sort()).toEqual([0, 1, 2, 3]);
+      for (const count of rows.values()) expect(count).toBe(2);
+    }
+  });
+
+  it("is byte-for-byte deterministic across repeated generation", () => {
+    const digestGeometry = () => {
+      const { mesh, dispose } = buildRotundaMesh();
+      const hash = createHash("sha256");
+      for (const name of ["position", "normal", "color"]) {
+        const array = mesh.geometry.getAttribute(name).array as ArrayLike<number> & { buffer: ArrayBuffer; byteOffset: number; byteLength: number };
+        hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength));
+      }
+      if (mesh.geometry.index) {
+        const array = mesh.geometry.index.array as ArrayLike<number> & { buffer: ArrayBuffer; byteOffset: number; byteLength: number };
+        hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength));
+      }
+      const summary = `${mesh.geometry.getAttribute("position").count}:${mesh.geometry.index?.count ?? 0}`;
+      dispose();
+      return `${hash.digest("hex")}:${summary}`;
+    };
+
+    expect(digestGeometry()).toBe(digestGeometry());
   });
 
   it("annotates opening construction as derived rather than surveyed ornament", () => {
