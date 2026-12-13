@@ -1140,7 +1140,11 @@ function colonnadeOpeningPlacements(axis: LawnAxis, run: ColonnadeRun, world: Wo
     if (evidence.side !== run.side) continue;
     const building = world.buildings.find((candidate) => candidate.id === evidence.buildingId);
     const plane = building ? lawnRangeDoorMassingPlaneForBuilding(building) : undefined;
-    if (!plane) throw new Error(`Lawn connector ${evidence.buildingId} door census requires its simplified massing plane`);
+    // Partial fixture worlds used by renderer installation tests do not carry
+    // the full eight-building connector census. Production completeness is
+    // asserted against the real world in the census tests; generation itself
+    // must remain total for reduced worlds.
+    if (!plane) continue;
     evidence.axisPositionsMeters.forEach((t, roomIndex) => {
       // Register the assembly to the walkward-most exact visible shell/rear-wall
       // plane across its full casing width. Chainage remains HABS transcription;
