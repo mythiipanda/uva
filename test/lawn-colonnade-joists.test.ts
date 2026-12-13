@@ -210,7 +210,7 @@ describe("Lawn colonnade ceiling joists", () => {
         }
       }
     }
-    expect(lawnTriangles).toBe(21820);
+    expect(lawnTriangles).toBe(22740);
   });
 
   it("builds a continuous column-line support beam for intermediate joists", () => {

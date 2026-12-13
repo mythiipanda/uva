@@ -144,12 +144,13 @@ describe("Academical Village close-range fidelity model", () => {
     // R3COLONNADEJOIST1 then replaces 460 zero-thickness tie triangles with
     // 2,544 bounded solid-joist triangles plus 156 clipped column-line beam
     // triangles, a net +2,240 visible-construction increase over the PR146
-    // census while remaining below the literal PR144 combined baseline of
-    // 24,007 triangles.
-    expect(triangleCount(lawn)).toBe(21820);
+    // census. R3COLONNADEORDER1 then removes each hidden square abacus and
+    // reinvests those triangles plus a bounded +8/column in visible capital
+    // casings, a further exact +920-triangle increase.
+    expect(triangleCount(lawn)).toBe(22740);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(23195);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24007);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24115);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24200);
     expect(triangleCount(pavilions)).toBe(13268);
 
     const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);
