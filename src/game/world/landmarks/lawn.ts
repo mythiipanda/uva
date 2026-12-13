@@ -23,7 +23,6 @@ import { axisCoords, axisPoint, lawnAxis, type LawnAxis } from "../lawn";
 import { buildLawnSection, colonnadeColumnPositions, colonnadeStripEdgesAt, colonnadeTerraceStairRectangles, LAWN_COLONNADE_COLUMN_SPACING_METERS, sampleLongitudinalCenterline, terraceSegmentElevations, type ColonnadeColumnPosition, type ColonnadeStripSideModel, type LawnSection } from "../lawn-section";
 import {
   pushOrientedBox,
-  pushOrientedVerticalPanel,
   pushPrism,
 } from "./classical";
 import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalPanel, verticalPanelNormalSign } from "./academical-order";
@@ -992,6 +991,91 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   inference: "Column spacing is a low-poly reading of the repetitive HABS plan rhythm, not a claim of HABS-exact spacing. Generic student-room columns terminate at pavilion fronts rather than duplicating the documented pavilion portico orders. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
 } as const;
 
+/** Repetitive painted timber joist construction visible in walking-scale
+ * photographs of the Lawn covered ways. Exact millwork dimensions are not
+ * surveyed; the cross-section is bounded low-poly construction inference, while
+ * the repetitive transverse solid-member system is direct photographic evidence. */
+export const LAWN_COLONNADE_JOIST_MODEL = {
+  evidence: "2010/2007 walking-scale Lawn colonnade photographs independently show repeated solid transverse ceiling joists bearing into rear-wall and outer longitudinal support construction",
+  columnCenterlineOffsetMeters: 1.05,
+  contiguousBaySpacingMeters: LAWN_COLONNADE_COLUMN_SPACING_METERS,
+  contiguousBaySpacingToleranceMeters: 0.03,
+  intermediateJoistsPerContiguousBay: 3,
+  outerBearingOffsetMeters: 1.17,
+  rearBearingOffsetMeters: 1.18,
+  widthMeters: 2.35,
+  longitudinalBeamWidthMeters: 0.26,
+  longitudinalBeamBottomYMeters: 2.8,
+  longitudinalBeamTopYMeters: 3.02,
+  axialThicknessMeters: 0.08,
+  bottomYMeters: 2.82,
+  embeddedTopYMeters: 3.03,
+  ceilingUndersideYMeters: 3.0,
+  trianglesPerJoist: 6,
+  construction: "solid transverse joists spanning from the continuous column-line beam to the rear wall plate; underside and two longitudinal side faces are emitted while embedded top/end faces are omitted",
+  inference: "Joist thickness/drop and the exact bearing embedment are bounded inference rather than measured millwork.",
+} as const;
+
+export interface LawnColonnadeJoistPlacement {
+  side: 1 | -1;
+  station: "column" | "intermediate";
+  columnIndex: number;
+  bayIndex: number;
+  intermediateIndex: number;
+  t: number;
+  centerlineL: number;
+  x: number;
+  z: number;
+}
+
+/** Deterministic joist stations. Column stations are retained at every existing
+ * column, while exactly three intermediate stations subdivide only contiguous
+ * 1.92 m column bays. Large pavilion/interruption gaps are deliberately not
+ * bridged by connector joists. */
+export function colonnadeJoistPlacements(
+  axis: LawnAxis,
+  run: { side: 1 | -1; columns: readonly ColonnadeColumnPosition[] },
+): LawnColonnadeJoistPlacement[] {
+  const model = LAWN_COLONNADE_JOIST_MODEL;
+  const placements: LawnColonnadeJoistPlacement[] = [];
+  const columnCenterlineL = (spot: ColonnadeColumnPosition): number => spot.l + run.side * model.columnCenterlineOffsetMeters;
+  const pushPlacement = (
+    station: LawnColonnadeJoistPlacement["station"],
+    columnIndex: number,
+    bayIndex: number,
+    intermediateIndex: number,
+    t: number,
+    centerlineL: number,
+  ): void => {
+    const [x, z] = axisPoint(axis, t, centerlineL);
+    placements.push({ side: run.side, station, columnIndex, bayIndex, intermediateIndex, t, centerlineL, x, z });
+  };
+
+  run.columns.forEach((spot, columnIndex) => {
+    pushPlacement("column", columnIndex, -1, -1, spot.t, columnCenterlineL(spot));
+  });
+  for (let bayIndex = 0; bayIndex < run.columns.length - 1; bayIndex += 1) {
+    const a = run.columns[bayIndex]!;
+    const b = run.columns[bayIndex + 1]!;
+    const spacing = b.t - a.t;
+    if (Math.abs(spacing - model.contiguousBaySpacingMeters) > model.contiguousBaySpacingToleranceMeters) continue;
+    const centerlineA = columnCenterlineL(a);
+    const centerlineB = columnCenterlineL(b);
+    for (let intermediateIndex = 0; intermediateIndex < model.intermediateJoistsPerContiguousBay; intermediateIndex += 1) {
+      const fractionOfBay = (intermediateIndex + 1) / (model.intermediateJoistsPerContiguousBay + 1);
+      pushPlacement(
+        "intermediate",
+        bayIndex,
+        bayIndex,
+        intermediateIndex,
+        a.t + spacing * fractionOfBay,
+        centerlineA + (centerlineB - centerlineA) * fractionOfBay,
+      );
+    }
+  }
+  return placements.sort((a, b) => a.t - b.t || a.station.localeCompare(b.station));
+}
+
 /** Evidence-backed student-room door composition. The HABS connector
  * elevations show one full-height pale six-panel door per student room and no
  * repetitive adjacent walk-facing sash/shutter pair. Exact joinery dimensions
@@ -1534,6 +1618,143 @@ function pushColonnadeDoorPanels(
   }
 }
 
+/** Rectangular painted ceiling joist reduced to the three visible faces that
+ * carry its walking-scale construction: underside plus the two long vertical
+ * sides. The top is embedded in the ceiling/entablature plane and the crosswise
+ * ends bear into continuous support zones, so those hidden faces are not worth
+ * triangles. `pushQuad` resolves winding from the supplied outward normals. */
+function pushColonnadeJoist(
+  sink: GeometrySink,
+  axis: LawnAxis,
+  placement: LawnColonnadeJoistPlacement,
+): void {
+  const model = LAWN_COLONNADE_JOIST_MODEL;
+  const tx = axis.dx;
+  const tz = axis.dz;
+  const lx = axis.dz;
+  const lz = -axis.dx;
+  const halfThickness = model.axialThicknessMeters / 2;
+  const outerL = -placement.side * model.outerBearingOffsetMeters;
+  const rearL = placement.side * model.rearBearingOffsetMeters;
+  const y0 = model.bottomYMeters;
+  const y1 = model.embeddedTopYMeters;
+  const point = (alongT: number, alongL: number, y: number): readonly [number, number, number] => [
+    placement.x + tx * alongT + lx * alongL,
+    y,
+    placement.z + tz * alongT + lz * alongL,
+  ];
+  const quad = (
+    a: readonly [number, number, number],
+    b: readonly [number, number, number],
+    c: readonly [number, number, number],
+    d: readonly [number, number, number],
+    nx: number,
+    ny: number,
+    nz: number,
+  ): void => {
+    const [r, g, bhex] = colorRGB(TRIM_WHITE);
+    pushQuad(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, r, g, bhex);
+  };
+
+  quad(
+    point(-halfThickness, outerL, y0),
+    point(halfThickness, outerL, y0),
+    point(halfThickness, rearL, y0),
+    point(-halfThickness, rearL, y0),
+    0,
+    -1,
+    0,
+  );
+  for (const side of [-1, 1]) {
+    const alongT = side * halfThickness;
+    quad(
+      point(alongT, outerL, y0),
+      point(alongT, rearL, y0),
+      point(alongT, rearL, y1),
+      point(alongT, outerL, y1),
+      side * tx,
+      0,
+      side * tz,
+    );
+  }
+}
+
+/** Continuous column-line beam that makes the intermediate joist field
+ * physically readable: without it, joists between columns terminate in air
+ * instead of bearing into the outer longitudinal support visible in the
+ * reference photographs. The beam is clipped to contiguous column clusters so
+ * it does not bridge pavilion/interruption gaps. Six triangles per coarsened
+ * centerline segment omit only hidden end caps. */
+function pushColonnadeLongitudinalBeam(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
+  const model = LAWN_COLONNADE_JOIST_MODEL;
+  const halfWidth = model.longitudinalBeamWidthMeters / 2;
+  const [r, g, bhex] = colorRGB(TRIM_WHITE);
+  const supportIntervals: Array<[number, number]> = [];
+  if (run.columns.length > 0) {
+    let startT = run.columns[0]!.t;
+    let previousT = startT;
+    for (let i = 1; i < run.columns.length; i += 1) {
+      const t = run.columns[i]!.t;
+      if (Math.abs(t - previousT - model.contiguousBaySpacingMeters) <= model.contiguousBaySpacingToleranceMeters) {
+        previousT = t;
+      } else {
+        if (previousT - startT > 0.5) supportIntervals.push([startT, previousT]);
+        startT = t;
+        previousT = t;
+      }
+    }
+    if (previousT - startT > 0.5) supportIntervals.push([startT, previousT]);
+  }
+  const pathStations = run.path.map((point) => axisCoords(axis, point[0], point[1]));
+  const emitSegment = (t0: number, t1: number): void => {
+    if (t1 - t0 < 0.35) return;
+    const centerL0 = centerlineLateralAt(run, axis, t0) - run.side * model.columnCenterlineOffsetMeters;
+    const centerL1 = centerlineLateralAt(run, axis, t1) - run.side * model.columnCenterlineOffsetMeters;
+    const aCenter = axisPoint(axis, t0, centerL0);
+    const bCenter = axisPoint(axis, t1, centerL1);
+    const dx0 = bCenter[0] - aCenter[0];
+    const dz0 = bCenter[1] - aCenter[1];
+    const length = Math.hypot(dx0, dz0);
+    if (length < 1e-6) return;
+    const tx = dx0 / length;
+    const tz = dz0 / length;
+    const lx = tz;
+    const lz = -tx;
+    const point = (end: number, alongL: number, y: number): readonly [number, number, number] => {
+      const center = end === 0 ? aCenter : bCenter;
+      return [center[0] + lx * alongL, y, center[1] + lz * alongL];
+    };
+    const quad = (
+      a: readonly [number, number, number],
+      b: readonly [number, number, number],
+      c: readonly [number, number, number],
+      d: readonly [number, number, number],
+      nx: number,
+      ny: number,
+      nz: number,
+    ): void => {
+      pushQuad(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], nx, ny, nz, r, g, bhex);
+    };
+    const y0 = model.longitudinalBeamBottomYMeters;
+    const y1 = model.longitudinalBeamTopYMeters;
+    quad(point(0, -halfWidth, y0), point(1, -halfWidth, y0), point(1, halfWidth, y0), point(0, halfWidth, y0), 0, -1, 0);
+    for (const side of [-1, 1]) {
+      const alongL = side * halfWidth;
+      quad(point(0, alongL, y0), point(1, alongL, y0), point(1, alongL, y1), point(0, alongL, y1), side * lx, 0, side * lz);
+    }
+  };
+
+  for (const [supportT0, supportT1] of supportIntervals) {
+    for (let i = 0; i < pathStations.length - 1; i += 1) {
+      const a = pathStations[i]!;
+      const b = pathStations[i + 1]!;
+      const t0 = Math.max(supportT0, a.t);
+      const t1 = Math.min(supportT1, b.t);
+      if (t1 > t0) emitSegment(t0, t1);
+    }
+  }
+}
+
 function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun, world: WorldSnapshot): void {
   const { side, path } = run;
   const tx = axis.dx;
@@ -1564,8 +1785,14 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun,
     pushPrism(sink, spot.x, spot.z, 0.21, 0.185, 0.1, baseH, 8, COLUMN_WHITE, false, true);
     pushPrism(sink, spot.x, spot.z, 0.185, 0.155, baseH, 2.82, 8, COLUMN_WHITE, false, true);
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.34, 0.34, 2.8, 3.02, COLUMN_WHITE, false);
-    const tieCenter = axisPoint(axis, spot.t, spot.l + side * 0.845);
-    pushOrientedVerticalPanel(sink, tieCenter[0], tieCenter[1], lx, lz, 2.02, 2.74, 3.03, TRIM_WHITE);
+  }
+
+  // Repetitive solid ceiling joists replace the former zero-thickness tie
+  // planes. The continuous outer beam is emitted with them so intermediate
+  // stations visibly bear into construction rather than stopping in air.
+  pushColonnadeLongitudinalBeam(sink, axis, run);
+  for (const placement of colonnadeJoistPlacements(axis, run)) {
+    pushColonnadeJoist(sink, axis, placement);
   }
 
   // Chinese-railing lattice at the Lawn-facing roof edge. The lane-local rail
@@ -1601,7 +1828,10 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun,
     // double-sided strip: generic measured room massing already supplies the
     // hidden backing volume, so the room-facing duplicate faces are redundant.
     pushSingleSidedVerticalPanel(sink, cx, cz, dx, dz, length + 0.045, 0.06, 2.72, BRICK, faceSign);
-    pushSingleSidedVerticalPanel(sink, cx + normalX * 0.025, cz + normalZ * 0.025, dx, dz, length + 0.055, 2.72, 2.88, TRIM_WHITE, faceSign);
+    // Continue the painted wall plate to the ceiling underside. The former
+    // 120 mm open slot read as a dark construction break rather than a bearing
+    // surface for the repetitive joist field.
+    pushSingleSidedVerticalPanel(sink, cx + normalX * 0.025, cz + normalZ * 0.025, dx, dz, length + 0.055, 2.72, 3.0, TRIM_WHITE, faceSign);
   }
 
   // End responds terminate the measured covered-walk order where each run
