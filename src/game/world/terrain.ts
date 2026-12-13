@@ -2,7 +2,6 @@ import * as THREE from "three";
 import earcut from "earcut";
 import type { Vec2, WorldSnapshot, WorldArea, WorldHeightStorage, WorldLine } from "@/types/world";
 import {
-  BRICK,
   BRICK_DARK,
   CONCRETE,
   CONSTRUCTION,
@@ -1708,11 +1707,14 @@ function emitLawnColonnades(
     // the legacy flat ribbon is deliberately not duplicated underneath it.
     pushWallStripTo(path, 2.7, 0.5, TRIM_WHITE, 2.85, sinkFor);
     pushFlatRibbonTo(path, 3.0, 3.36, ROOF_SLATE, sinkFor);
-    const back: Vec2[] = path.map((p) => {
-      const c = axisCoords(axis, p[0], p[1]);
-      return axisPoint(axis, c.t, c.l + side * 0.95);
-    });
-    pushWallStripTo(back, 0.55, 2.75, BRICK, 0, sinkFor);
+    // The legacy positive-brick solid back strip (`pushWallStripTo` offset
+    // side*0.95, thickness 0.55, height 2.75) is intentionally absent. The
+    // authored landmark-the-lawn colonnade owns a continuous rear wall over
+    // exactly the same t12..198 interval and also owns the measured connector
+    // door census; duplicating that plane in the ordinary terrain/chunk solid
+    // mesh put a false prism approximately 0.46 m walkward of the authored
+    // doors and occluded them. Keep the legacy roof, beam, columns, and walk
+    // ownership unchanged.
 
     for (let i = 0; i < path.length - 1; i += 1) {
       const a = path[i]!;
