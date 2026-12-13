@@ -12,6 +12,10 @@ import {
 import {
   createLotlInstallation,
   LOTL_AUTUMN_PARTIAL_PRESENCE,
+  LOTL_DEFAULT_FOCAL_PIXELS,
+  lotlBillboardEnergyScale,
+  lotlBillboardLodScale,
+  lotlProjectedFullQuadWidthPx,
   lotlIllumination,
   lotlNightRamp,
   lotlSeasonalPresence,
@@ -116,6 +120,38 @@ describe("Lighting of the Lawn evidence-backed layout", () => {
     for (const run of domeRuns) expect(run.evidence.routing).toBe("inferred");
   });
 
+
+  it("uses deterministic projected-size support expansion with exact inverse-area energy conservation", () => {
+    const focal = 768.3928507884664;
+    const scale = 0.125;
+    expect(LOTL_DEFAULT_FOCAL_PIXELS).toBe(focal);
+    expect(lotlProjectedFullQuadWidthPx(scale, focal, 37.3296)).toBeCloseTo(2.573001220172686, 12);
+    expect(lotlBillboardLodScale(scale, focal, 37.3296)).toBe(1);
+    expect(lotlBillboardEnergyScale(scale, focal, 37.3296)).toBe(1);
+
+    expect(lotlBillboardLodScale(scale, focal, 69.9957)).toBeCloseTo(1.457, 3);
+    expect(lotlBillboardEnergyScale(scale, focal, 69.9957)).toBeCloseTo(0.471, 3);
+    expect(lotlBillboardLodScale(scale, focal, 139.1227)).toBeCloseTo(2.897, 3);
+    expect(lotlBillboardEnergyScale(scale, focal, 139.1227)).toBeCloseTo(0.119, 3);
+
+    for (const depth of [50, 69.9957, 90, 115, 139.1227, 148.6]) {
+      const lod = lotlBillboardLodScale(scale, focal, depth);
+      expect(lotlBillboardEnergyScale(scale, focal, depth)).toBeCloseTo(1 / (lod * lod), 12);
+    }
+    expect(lotlBillboardEnergyScale(scale, focal, 69.9957)).toBeLessThanOrEqual(1);
+
+    const installation = createLotlInstallation(layout, { quality: "high", season: "winter", nightAmount: 1 });
+    const bulbMesh = installation.group.children.find((child) => child.name.startsWith("lotl-mini-bulbs")) as THREE.Mesh;
+    const material = bulbMesh.material as THREE.ShaderMaterial;
+    expect(material.uniforms.uFocalPixels?.value).toBe(LOTL_DEFAULT_FOCAL_PIXELS);
+    installation.setCameraFocalPixels(401.5);
+    expect(material.uniforms.uFocalPixels?.value).toBe(401.5);
+    installation.setCameraFocalPixels(0);
+    installation.setCameraFocalPixels(Number.NaN);
+    expect(material.uniforms.uFocalPixels?.value).toBe(401.5);
+    installation.dispose();
+  });
+
   it("uses dense mini-light spacing derived from the documented installation scale and excludes unsupported installation families", () => {
     expect(layout.miniRuns.every((run) => run.bulbSpacingMeters >= 0.095 && run.bulbSpacingMeters <= 0.115)).toBe(true);
     expect(layout.totals.highDensityBulbCount).toBeGreaterThan(4500);
@@ -157,10 +193,15 @@ describe("Lighting of the Lawn evidence-backed layout", () => {
     // prevent the additive halo envelope from silently widening back across
     // the 105 mm bulb pitch.
     const source = readFileSync(new URL("../src/game/world/lotl-installation.ts", import.meta.url), "utf8");
+    expect(source).toContain("smoothstep(0.018, 0.16, radius2)");
     expect(source).toContain("smoothstep(0.03, 0.36, radius2)");
     expect(source).toContain("halo * 0.24");
-    expect(source).toContain("min((core * 0.88 + halo * 0.24) * uIntensity, 1.0)");
+    expect(source).toContain("min((core * 0.88 + halo * 0.24) * uIntensity * vEnergyScale, 1.0)");
+    expect(source).toContain("float widthPx = instanceScale * uFocalPixels / max(0.1, -mvCenter.z);");
+    expect(source).toContain("float lodScale = max(1.0, 2.0 / widthPx);");
+    expect(source).toContain("vEnergyScale = 1.0 / (lodScale * lodScale);");
     expect(source).toContain("0.16 + lampRamp * 0.28");
+    expect(source).not.toMatch(/instancePosition[^\n]*instanceWarmth[^\n]*attribute float instance[^\n]*;/);
 
     const highBulbScale = 0.125;
     const haloZeroRadius = 0.6;
@@ -297,8 +338,10 @@ describe("Lighting of the Lawn season and night response", () => {
 
     renderer.update(0, "low", "spring", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
     expect(installation?.visible).toBe(false);
-    renderer.update(0, "low", "winter", { cameraX: 0, cameraZ: 0, resolutionScale: 1 });
+    renderer.update(0, "low", "winter", { cameraX: 0, cameraZ: 0, resolutionScale: 1, cameraFocalPixels: 512.25 });
     expect(installation?.visible).toBe(true);
+    const bulbMesh = installation?.children.find((child) => child.name.startsWith("lotl-mini-bulbs")) as THREE.Mesh | undefined;
+    expect((bulbMesh?.material as THREE.ShaderMaterial | undefined)?.uniforms.uFocalPixels?.value).toBe(512.25);
     renderer.dispose();
   }, 15_000);
 });
