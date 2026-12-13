@@ -285,7 +285,7 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     expect(nearStructural.userData.winterLod.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
     expect(nearStructural.userData.winterLod.branchingOrders).toBe(3);
     expect(nearStructural.userData.winterLod.terminalTipCount).toBe(87);
-    expect(midStructural.userData.winterLod.terminalTipCount).toBe(26);
+    expect(midStructural.userData.winterLod.terminalTipCount).toBe(23);
     expect(nearStructural.index).not.toBeNull();
     expect(nearTwig.index).not.toBeNull();
     nearStructural.dispose();
@@ -401,16 +401,20 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
   it("keeps the mid tier on the same curved scaffold architecture inside exactly 48 structural spans", () => {
     const skeleton = buildWinterBranchSkeleton("mid");
     expect(skeleton.segments).toHaveLength(48);
-    expect(skeleton.chains).toHaveLength(27);
-    expect(skeleton.terminalTips).toHaveLength(26);
-    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(17);
-    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(31);
-    expect(skeleton.segments.filter((segment) => segment.order === 3)).toHaveLength(0);
+    expect(skeleton.chains).toHaveLength(24);
+    expect(skeleton.terminalTips).toHaveLength(23);
+    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(16);
+    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(16);
+    expect(skeleton.segments.filter((segment) => segment.order === 3)).toHaveLength(16);
+    expect(skeleton.segments.filter((segment) => segment.order === 4)).toHaveLength(0);
     expect(skeleton.segments.every((segment) => segment.component === "structural")).toBe(true);
     expect(skeleton.chains.filter((chain) => chain.role === "transition")).toHaveLength(1);
     expect(skeleton.chains.filter((chain) => chain.role === "scaffold")).toHaveLength(7);
-    expect(skeleton.chains.filter((chain) => chain.role === "secondary")).toHaveLength(12);
-    expect(skeleton.chains.filter((chain) => chain.role === "interior")).toHaveLength(7);
+    expect(skeleton.chains.filter((chain) => chain.role === "secondary")).toHaveLength(8);
+    expect(skeleton.chains.filter((chain) => chain.role === "interior")).toHaveLength(8);
+    expect(skeleton.chains.filter((chain) => chain.order === 2 && chain.parentId?.startsWith("scaffold-"))).toHaveLength(8);
+    expect(skeleton.chains.filter((chain) => chain.order === 3 && chain.parentId?.startsWith("carrier-"))).toHaveLength(8);
+    expect(skeleton.chains.filter((chain) => chain.order >= 2 && chain.points.length === 3)).toHaveLength(16);
 
     const chainsById = new Map(skeleton.chains.map((chain) => [chain.id, chain]));
     for (const chain of skeleton.chains.filter((candidate) => candidate.order >= 2)) {
@@ -427,6 +431,17 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
         expect(chain.radii[index]!).toBeLessThanOrEqual(chain.radii[index - 1]! + 1e-9);
       }
     }
+    const carriers = skeleton.chains.filter((chain) => chain.order === 2);
+    const forks = skeleton.chains.filter((chain) => chain.order === 3);
+    for (const carrier of carriers) {
+      const ownedForks = forks.filter((chain) => chain.parentId === carrier.id);
+      expect(ownedForks).toHaveLength(1);
+      expect(ownedForks[0]!.parentT!).toBeGreaterThanOrEqual(0.58);
+      expect(ownedForks[0]!.parentT!).toBeLessThanOrEqual(0.82);
+    }
+    expect(new Set(forks.map((chain) => chain.parentT!.toFixed(6))).size).toBe(8);
+    expect(skeleton.chains.some((chain) => chain.order === 3 && skeleton.chains.some((child) => child.parentId === chain.id))).toBe(false);
+
     for (const chain of skeleton.chains.filter((candidate) => candidate.role === "scaffold" && candidate.dominant)) {
       const angles = jointAnglesDegrees(chain);
       expect(angles.length).toBeGreaterThanOrEqual(1);

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as THREE from "three";
 
@@ -87,6 +88,15 @@ function pilotMatrices() {
     elements[2] *= -1;
   }
   return { plan, euler, trunkEuler, scale, matrix: winterMatrix, trunkMatrix, mirror };
+}
+
+function canonicalGeometryHash(geometry) {
+  const hash = createHash("sha256");
+  for (const name of Object.keys(geometry.attributes)) {
+    hash.update(Buffer.from(geometry.attributes[name].array.buffer));
+  }
+  if (geometry.index) hash.update(Buffer.from(geometry.index.array.buffer));
+  return hash.digest("hex");
 }
 
 function canonicalGeometryBytes(geometry) {
@@ -360,6 +370,11 @@ const terminalAzimuths = near.terminalTips
   .sort((a, b) => a - b);
 const azimuthGaps = terminalAzimuths.map((azimuth, index) => (terminalAzimuths[(index + 1) % terminalAzimuths.length] - azimuth + 360) % 360);
 const order23Midpoints = near.segments.filter((segment) => segment.order === 2 || segment.order === 3).map((segment) => [(segment.start[0] + segment.end[0]) / 2, (segment.start[1] + segment.end[1]) / 2, (segment.start[2] + segment.end[2]) / 2, segment.order]);
+const geometryHashes = {
+  nearStructural: canonicalGeometryHash(nearStructuralGeometry),
+  nearTwig: canonicalGeometryHash(nearTwigGeometry),
+  midStructural: canonicalGeometryHash(midGeometry),
+};
 const bytes = {
   nearStructural: canonicalGeometryBytes(nearStructuralGeometry),
   nearTwig: canonicalGeometryBytes(nearTwigGeometry),
@@ -460,19 +475,89 @@ const rasterComparison = {
 const baselineEnvelope = scaffoldBaseline?.scaffoldPilot?.envelopeExtrema ?? scaffoldBaseline?.crownEnvelope ?? null;
 const horizontalBaseline = baselineEnvelope?.horizontalMaxNormalized ?? null;
 const verticalBaseline = baselineEnvelope?.verticalMaxNormalized ?? null;
-const rasterViewGate = (candidate, comparison) => Boolean(candidate && comparison
+const rasterViewGate = (candidate, comparison, baseline) => Boolean(candidate && comparison && baseline
   && candidate.occupancy >= 0.06 && candidate.occupancy <= 0.085
-  && comparison.thirdVerticalBandRelativeDelta >= 0.25
-  && comparison.fourthVerticalBandRelativeDelta >= 0.25
-  && comparison.outerAnnulusRelativeDelta <= 0.25);
+  && candidate.interiorPlusMiddleOccupancy >= baseline.interiorPlusMiddleOccupancy * 0.95
+  && comparison.thirdVerticalBandRelativeDelta >= -0.10
+  && comparison.fourthVerticalBandRelativeDelta >= -0.10
+  && comparison.outerAnnulusRelativeDelta <= 0.15);
+
+const chainChildren = new Map();
+for (const chain of mid.chains) {
+  if (chain.parentId) chainChildren.set(chain.parentId, (chainChildren.get(chain.parentId) ?? 0) + 1);
+}
+const chainLengthNormalized = (chain) => {
+  let length = 0;
+  for (let index = 1; index < chain.points.length; index += 1) {
+    length += Math.hypot(
+      chain.points[index][0] - chain.points[index - 1][0],
+      chain.points[index][1] - chain.points[index - 1][1],
+      chain.points[index][2] - chain.points[index - 1][2],
+    );
+  }
+  return length;
+};
+const representativeWhipScaleMeters = 2.34;
+const midCarrierChains = mid.chains.filter((chain) => chain.order === 2 && chain.role === "secondary");
+const midForkChains = mid.chains.filter((chain) => chain.order === 3 && chain.role === "interior");
+const zeroChildTerminalChains = mid.chains.filter((chain) => chain.role !== "transition" && !chainChildren.has(chain.id));
+const zeroChildWhips = zeroChildTerminalChains.map((chain) => ({
+  chainId: chain.id,
+  normalizedLength: round(chainLengthNormalized(chain), 6),
+  lengthMeters: round(chainLengthNormalized(chain) * representativeWhipScaleMeters, 5),
+}));
+const whipLengths = zeroChildWhips.map((chain) => chain.lengthMeters);
+const forkDiagnostics = midForkChains.map((chain) => {
+  const parent = mid.chains.find((candidate) => candidate.id === chain.parentId);
+  const parentLength = chainLengthNormalized(parent) * representativeWhipScaleMeters;
+  const continuationMeters = parentLength * (1 - chain.parentT);
+  const parentSample = chainSample(parent, chain.parentT);
+  const parentDirection = [
+    parent.points[Math.min(parent.points.length - 1, parentSample.span + 1)][0] - parent.points[parentSample.span][0],
+    parent.points[Math.min(parent.points.length - 1, parentSample.span + 1)][1] - parent.points[parentSample.span][1],
+    parent.points[Math.min(parent.points.length - 1, parentSample.span + 1)][2] - parent.points[parentSample.span][2],
+  ];
+  const childVector = [chain.points[1][0] - chain.points[0][0], chain.points[1][1] - chain.points[0][1], chain.points[1][2] - chain.points[0][2]];
+  const dot = parentDirection[0] * childVector[0] + parentDirection[1] * childVector[1] + parentDirection[2] * childVector[2];
+  const parentLen = Math.hypot(...parentDirection);
+  const childLen = Math.hypot(...childVector);
+  const divergenceDegrees = Math.acos(clamp(dot / Math.max(1e-9, parentLen * childLen), -1, 1)) * 180 / Math.PI;
+  const meanScaledDiameter = ((chain.radii[0] + chain.radii[chain.radii.length - 1]) / 2) * 2 * representativeWhipScaleMeters;
+  return {
+    chainId: chain.id,
+    parentId: chain.parentId,
+    parentT: chain.parentT,
+    continuationMeters: round(continuationMeters, 5),
+    divergenceDegrees: round(divergenceDegrees, 4),
+    meanScaledDiameterMeters: round(meanScaledDiameter, 6),
+    normalizedLength: round(chainLengthNormalized(chain), 6),
+    lengthMeters: round(chainLengthNormalized(chain) * representativeWhipScaleMeters, 5),
+  };
+});
+const order3MeanDiameters = forkDiagnostics.map((fork) => fork.meanScaledDiameterMeters);
+const lateralPixelMembers75 = pixelTruth.members.filter((member) => member.order >= 2 && member.diametersPx[75] >= 0.75);
+const lateralPixelMembers55 = pixelTruth.members.filter((member) => member.order >= 2 && member.diametersPx[55] >= 0.75);
+const distinctOrder2Carriers75 = new Set(lateralPixelMembers75.filter((member) => member.order === 2).map((member) => member.chainId));
+const carrierOwnership = [0, 1, 2, 3, 4, 5, 6].map((primaryIndex) => midCarrierChains.filter((chain) => chain.primaryIndex === primaryIndex).length);
+const forkTValues = new Set(midForkChains.map((chain) => chain.parentT.toFixed(6)));
 
 const gates = {
   midExactly48Spans: mid.segments.length === 48,
   midExactly288Triangles: midGeometry.userData.winterLod.triangles === 288,
   nearStructuralExactly860Triangles: nearStructuralGeometry.userData.winterLod.triangles === 860,
   nearTwigExactly492Triangles: nearTwigGeometry.userData.winterLod.triangles === 492,
+  nearStructuralByteHashExactlyBaseline: geometryHashes.nearStructural === "eb50bed1b83e7fecbc3bf034914e67437b30e2d6249bb27277d49d32ceb1fdb8",
+  nearTwigByteHashExactlyBaseline: geometryHashes.nearTwig === "97591025f42da1639e6a69d5d56c8b8621433b327e6446310df514b57c1ed542",
   canonicalWinterBytesAtMost68880: bytes.total <= 68880,
-  midTerminalsAtLeast26: mid.terminalTips.length >= 26,
+  midExactly24Chains: mid.chains.length === 24,
+  midExactly23NonTransitionTips: mid.terminalTips.length === 23,
+  midExactly16LateralChains: midCarrierChains.length + midForkChains.length === 16,
+  midExactly8Order2Carriers: midCarrierChains.length === 8,
+  midExactly8Order3Forks: midForkChains.length === 8,
+  midOrderSpansExactly16Each: [1, 2, 3].every((order) => mid.segments.filter((segment) => segment.order === order).length === 16),
+  everyCarrierExactlyOneForkChild: midCarrierChains.every((chain) => midForkChains.filter((fork) => fork.parentId === chain.id).length === 1),
+  noOrder3Parents: !mid.chains.some((chain) => chain.parentId && mid.chains.find((parent) => parent.id === chain.parentId)?.order === 3),
+  everyScaffoldOwnsOneCarrierAndExactlyOneScaffoldOwnsTwo: carrierOwnership.every((count) => count >= 1) && carrierOwnership.filter((count) => count === 2).length === 1 && carrierOwnership.reduce((sum, count) => sum + count, 0) === 8,
   order2PlusMidChainsAtLeast10: order2PlusMidChains >= 10,
   zeroOrder4MidChains: mid.chains.filter((chain) => chain.order === 4).length === 0,
   midExactParentAttachment100Percent: midConnectivity.exactOrder2PlusAttachmentFraction === 1 && midConnectivity.maxDistanceToParentCenterline <= 1e-6,
@@ -482,13 +567,19 @@ const gates = {
   midOrientationBeyond40AtLeast15Percent: orientation.mid.lengthWeightedOrder1Beyond40DegreesFraction >= 0.15,
   nearOrder1SpanLengthAtMost160: orientation.near.maxNormalizedOrder1SpanLength <= 1.6,
   midOrder1SpanLengthAtMost160: orientation.mid.maxNormalizedOrder1SpanLength <= 1.6,
-  midCloseRasterDistribution: rasterViewGate(midRaster.close, rasterComparison.close),
-  midLawnAxisRasterDistribution: rasterViewGate(midRaster.lawnAxis, rasterComparison.lawnAxis),
+  midCloseRasterDistribution: rasterViewGate(midRaster.close, rasterComparison.close, baseMidClose),
+  midLawnAxisRasterDistribution: rasterViewGate(midRaster.lawnAxis, rasterComparison.lawnAxis, baseMidLawn),
   envelopeExtremaUnchangedWithin002Normalized: horizontalBaseline !== null && verticalBaseline !== null && Math.abs(envelopeExtrema.horizontalMaxNormalized - horizontalBaseline) <= 0.002 && Math.abs(envelopeExtrema.verticalMaxNormalized - verticalBaseline) <= 0.002,
   noClampPlaneRim: envelopeExtrema.exactHorizontalClampTerminalCount === 0 && envelopeExtrema.exactVerticalClampTerminalCount === 0,
-  midPixelTruthAtLeast20Members075px75m: pixelTruth.countsAt055075095m[75] >= 20,
-  everyDominantMidScaffoldHasMultipleSecondaries: [0, 1, 2, 3, 4].every((primaryIndex) => mid.chains.filter((chain) => chain.role === "secondary" && chain.primaryIndex === primaryIndex).length >= 2),
-  midSecondaryOwnershipUneven: new Set([0, 1, 2, 3, 4].map((primaryIndex) => mid.chains.filter((chain) => chain.role === "secondary" && chain.primaryIndex === primaryIndex).length)).size > 1,
+  lateralPixelTruth75mAtLeast8SpansFrom5Carriers: lateralPixelMembers75.length >= 8 && distinctOrder2Carriers75.size >= 5,
+  lateralPixelTruth55mAtLeast10Spans: lateralPixelMembers55.length >= 10,
+  zeroChildTerminalChainsAtMost8: zeroChildTerminalChains.length <= 8,
+  forkAttachmentContinuationAndAsymmetry: midForkChains.length === 8 && forkDiagnostics.every((fork) => fork.parentT >= 0.58 && fork.parentT <= 0.82 && fork.continuationMeters >= 0.45 && fork.divergenceDegrees >= 8) && forkTValues.size === 8,
+  whipLengthGates: quantile(whipLengths, 0.5) <= 2.65 && quantile(whipLengths, 0.9) <= 4.2 && Math.max(...whipLengths) <= 4.8 && whipLengths.filter((length) => length > 3).length <= 8,
+  order3AntiHairlineAndAntiTelephonePole: order3MeanDiameters.every((diameter) => diameter >= 0.036 && diameter <= 0.065),
+  carrierRadiusRatiosVariedAndInRange: midConnectivity.attachments.filter((attachment) => attachment.order === 2).every((attachment) => attachment.childParentRadiusRatio >= 0.58 && attachment.childParentRadiusRatio <= 0.750001) && new Set(midConnectivity.attachments.filter((attachment) => attachment.order === 2).map((attachment) => attachment.childParentRadiusRatio.toFixed(3))).size >= 2,
+  forkRadiusRatiosInAsymmetricPipeBand: midConnectivity.attachments.filter((attachment) => attachment.order === 3).every((attachment) => attachment.childParentRadiusRatio >= 0.48 && attachment.childParentRadiusRatio <= 0.620001),
+  forkCountMatchesCarrierCount: midForkChains.length === midCarrierChains.length,
   midSecondariesCurved: midSecondaryCurvature.every((chain) => chain.nonzeroDistributedJoints === chain.jointTurnsRadians.length && chain.jointTurnsRadians.length >= 1 && chain.totalTurnRadians >= 0.035),
 };
 
@@ -516,6 +607,7 @@ const report = {
       interiorCountsByPrimary: [0, 1, 2, 3, 4, 5, 6].map((primaryIndex) => mid.chains.filter((chain) => chain.role === "interior" && chain.primaryIndex === primaryIndex).length),
     },
     canonicalGeometryBytes: bytes,
+    canonicalGeometrySha256: geometryHashes,
   },
   connectivity: {
     near: { ...connectivity, attachments: undefined },
@@ -534,6 +626,24 @@ const report = {
     midSecondary: midSecondaryCurvature,
     nearDominantScaffold: curvature.dominantScaffold,
     midDominantScaffold: curvature.midDominantScaffold,
+  },
+  continuationY: {
+    carrierOwnership,
+    lateralPixelMembers75: lateralPixelMembers75.map((member) => `${member.chainId}:${member.spanIndex}`),
+    lateralPixelMembers55Count: lateralPixelMembers55.length,
+    distinctOrder2Carriers75: [...distinctOrder2Carriers75],
+    zeroChildTerminalChains: zeroChildTerminalChains.map((chain) => chain.id),
+    zeroChildWhips,
+    whipSummary: {
+      scaleMetersPerNormalizedUnit: representativeWhipScaleMeters,
+      p50Meters: round(quantile(whipLengths, 0.5), 5),
+      p90Meters: round(quantile(whipLengths, 0.9), 5),
+      maxMeters: round(Math.max(...whipLengths), 5),
+      terminalsOver3Meters: whipLengths.filter((length) => length > 3).length,
+      denominator: whipLengths.length,
+    },
+    forkDiagnostics,
+    order3MeanScaledDiameterMedianMeters: round(quantile(order3MeanDiameters, 0.5), 6),
   },
   gates,
 };

@@ -1131,7 +1131,7 @@ export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): Winter
     controls: transitionControls,
     radiusStart: 0.067,
     radiusEnd: 0.041,
-    spanCount: tier === "near" ? 4 : 2,
+    spanCount: tier === "near" ? 4 : 1,
   });
   chains.push(transition);
 
@@ -1167,7 +1167,7 @@ export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): Winter
     chains.push(chain);
   }
 
-  const secondaryCounts = tier === "near" ? [5, 3, 5, 3, 4, 1, 1] : [3, 2, 3, 2, 2, 0, 0];
+  const secondaryCounts = tier === "near" ? [5, 3, 5, 3, 4, 1, 1] : [0, 0, 0, 0, 0, 0, 0];
   const secondaryChains: WinterChainSpec[] = [];
   for (const [primaryIndex, parent] of scaffoldChains.entries()) {
     const count = secondaryCounts[primaryIndex]!;
@@ -1225,7 +1225,7 @@ export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): Winter
   // shell into the lower and middle crown. Near uses uneven ownership
   // ([3,2,4,1,3,1,3]); mid gives every scaffold one direct interior leader
   // inside its fixed span budget. Both avoid a repeating radial fan.
-  const interiorCounts = tier === "near" ? [3, 2, 4, 1, 3, 1, 3] : [1, 1, 1, 1, 1, 1, 1];
+  const interiorCounts = tier === "near" ? [3, 2, 4, 1, 3, 1, 3] : [0, 0, 0, 0, 0, 0, 0];
   for (const [primaryIndex, count] of interiorCounts.entries()) {
     const ownedSecondaries = secondaryChains.filter((chain) => chain.primaryIndex === primaryIndex);
     for (let interiorIndex = 0; interiorIndex < count; interiorIndex += 1) {
@@ -1277,6 +1277,69 @@ export function buildWinterBranchSkeleton(tier: "near" | "mid" = "near"): Winter
       });
       interiorChains.push(chain);
       chains.push(chain);
+    }
+  }
+
+  if (tier === "mid") {
+    // Mid winter wood uses sixteen consolidated two-span lateral chains:
+    // eight scaffold-rooted order-two carriers and exactly one coarse
+    // order-three fork from each carrier.  The carrier continuation remains
+    // the dominant arm of each asymmetric Y; no order-three chain is a
+    // parent, so there is no chained radius attenuation or re-parented
+    // interior recursion.  Attachment heights, directions, lengths, and
+    // radius allocations are deliberately uneven rather than a repeated
+    // pitchfork motif.
+    const carrierSpecs = [
+      { primaryIndex: 0, attachT: 0.45, azimuthOffset: 28, outward: 0.25, sideways: 0.75, upward: 1.40, radiusRatio: 0.74, tipRatio: 0.82, forkT: 0.64, forkAzimuthOffset: 64, forkOutward: -0.05, forkSideways: -0.85, forkUpward: 0.85, forkRadiusRatio: 0.60, forkTipRatio: 0.88 },
+      { primaryIndex: 1, attachT: 0.30, azimuthOffset: -35, outward: 1.05, sideways: -0.60, upward: 1.50, radiusRatio: 0.75, tipRatio: 0.82, forkT: 0.70, forkAzimuthOffset: -69, forkOutward: 0.45, forkSideways: 0.52, forkUpward: 0.75, forkRadiusRatio: 0.61, forkTipRatio: 0.91 },
+      { primaryIndex: 2, attachT: 0.45, azimuthOffset: 42, outward: 0.45, sideways: 1.05, upward: 1.65, radiusRatio: 0.75, tipRatio: 0.82, forkT: 0.58, forkAzimuthOffset: 57, forkOutward: -0.20, forkSideways: -0.65, forkUpward: 0.50, forkRadiusRatio: 0.62, forkTipRatio: 0.88 },
+      { primaryIndex: 2, attachT: 0.56, azimuthOffset: -38, outward: 0.30, sideways: -0.95, upward: 1.35, radiusRatio: 0.75, tipRatio: 0.82, forkT: 0.77, forkAzimuthOffset: -62, forkOutward: 0.50, forkSideways: 0.42, forkUpward: 0.45, forkRadiusRatio: 0.61, forkTipRatio: 0.90 },
+      { primaryIndex: 3, attachT: 0.34, azimuthOffset: -40, outward: 0.15, sideways: 0.65, upward: 1.50, radiusRatio: 0.75, tipRatio: 0.88, forkT: 0.66, forkAzimuthOffset: 52, forkOutward: 0.05, forkSideways: -0.80, forkUpward: 0.85, forkRadiusRatio: 0.62, forkTipRatio: 0.89 },
+      { primaryIndex: 4, attachT: 0.34, azimuthOffset: 38, outward: 1.00, sideways: -0.55, upward: 1.45, radiusRatio: 0.74, tipRatio: 0.86, forkT: 0.73, forkAzimuthOffset: -55, forkOutward: 0.40, forkSideways: 0.54, forkUpward: 0.90, forkRadiusRatio: 0.62, forkTipRatio: 0.92 },
+      { primaryIndex: 5, attachT: 0.24, azimuthOffset: 55, outward: 0.90, sideways: 0.55, upward: 1.25, radiusRatio: 0.75, tipRatio: 0.88, forkT: 0.61, forkAzimuthOffset: -49, forkOutward: 0.20, forkSideways: -0.60, forkUpward: 0.55, forkRadiusRatio: 0.62, forkTipRatio: 0.92 },
+      { primaryIndex: 6, attachT: 0.16, azimuthOffset: -45, outward: 0.10, sideways: -1.05, upward: 1.35, radiusRatio: 0.75, tipRatio: 0.95, forkT: 0.59, forkAzimuthOffset: 61, forkOutward: -0.10, forkSideways: 0.65, forkUpward: 1.00, forkRadiusRatio: 0.62, forkTipRatio: 0.95 },
+    ] as const;
+
+    for (const [carrierIndex, spec] of carrierSpecs.entries()) {
+      const parent = scaffoldChains[spec.primaryIndex]!;
+      const scaffoldAzimuth = scaffoldSpecs[spec.primaryIndex]!.azimuth;
+      const attachment = winterChainSample(parent, spec.attachT);
+      const carrierAzimuth = scaffoldAzimuth + spec.azimuthOffset;
+      const end = winterOffsetPoint(attachment.point, carrierAzimuth, spec.outward, spec.sideways, spec.upward);
+      const carrier = winterMakeChain({
+        id: `carrier-${carrierIndex}`,
+        role: "secondary",
+        order: 2,
+        primaryIndex: spec.primaryIndex,
+        component: "structural",
+        parent,
+        parentT: spec.attachT,
+        dominant: parent.dominant,
+        controls: winterLateralControls(attachment.point, end, carrierAzimuth, 131 + carrierIndex * 19, attachment.tangent, spec.upward > 1.38),
+        radiusStart: attachment.radius * spec.radiusRatio,
+        radiusEnd: attachment.radius * spec.radiusRatio * spec.tipRatio,
+        spanCount: 2,
+      });
+      chains.push(carrier);
+
+      const forkAttachment = winterChainSample(carrier, spec.forkT);
+      const forkAzimuth = carrierAzimuth + spec.forkAzimuthOffset;
+      const forkEnd = winterOffsetPoint(forkAttachment.point, forkAzimuth, spec.forkOutward, spec.forkSideways, spec.forkUpward);
+      const fork = winterMakeChain({
+        id: `fork-${carrierIndex}`,
+        role: "interior",
+        order: 3,
+        primaryIndex: spec.primaryIndex,
+        component: "structural",
+        parent: carrier,
+        parentT: spec.forkT,
+        dominant: parent.dominant,
+        controls: winterLateralControls(forkAttachment.point, forkEnd, forkAzimuth, 211 + carrierIndex * 23, forkAttachment.tangent, true),
+        radiusStart: forkAttachment.radius * spec.forkRadiusRatio,
+        radiusEnd: forkAttachment.radius * spec.forkRadiusRatio * spec.forkTipRatio,
+        spanCount: 2,
+      });
+      chains.push(fork);
     }
   }
 
