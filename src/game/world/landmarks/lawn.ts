@@ -991,6 +991,21 @@ export const LAWN_COLONNADE_RHYTHM_MODEL = {
   inference: "Column spacing is a low-poly reading of the repetitive HABS plan rhythm, not a claim of HABS-exact spacing. Generic student-room columns terminate at pavilion fronts rather than duplicating the documented pavilion portico orders. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
 } as const;
 
+/** Restrained connector-column termination construction visible in
+ * walking-scale Lawn colonnade photographs. The molded foot and capital casing
+ * are bounded low-poly silhouette inference, not surveyed millwork. */
+export const LAWN_COLONNADE_ORDER_MODEL = {
+  baseBottomRadiusMeters: 0.235,
+  shaftBottomRadiusMeters: 0.185,
+  shaftTopYMeters: 2.56,
+  shaftTopRadiusMeters: 0.158,
+  capitalTopYMeters: 2.81,
+  capitalTopRadiusMeters: 0.205,
+  capitalSides: 8,
+  netAddedTrianglesPerColumn: 8,
+  construction: "the existing base prism is reprofiled into a projecting molded foot, the shaft stops at a neck, one capless smooth eight-sided capital casing bears into the continuous beam, and the redundant hidden square abacus is removed",
+} as const;
+
 /** Repetitive painted timber joist construction visible in walking-scale
  * photographs of the Lawn covered ways. Exact millwork dimensions are not
  * surveyed; the cross-section is bounded low-poly construction inference, while
@@ -1771,20 +1786,16 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun,
   pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
 
   const columnSpots = run.columns;
+  const order = LAWN_COLONNADE_ORDER_MODEL;
   for (const spot of columnSpots) {
-    // A round casing over the square terrain post, flared into a restrained
-    // base and finished with a square abacus. The profile keeps the covered
-    // walk reading as a classical order rather than a row of white pipes;
-    // eight sides are enough at this radius because silhouette and spacing carry the evidence.
+    // A round casing over the square terrain post, with a molded projecting
+    // foot and a capital casing bearing into the continuous beam. The former
+    // square abacus is removed rather than duplicated inside that beam.
     const baseH = LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters;
     pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.36, 0.36, 0.02, 0.12, COLUMN_WHITE, true);
-    // The lower flared prism ends exactly where the shaft begins at radius
-    // 0.185; its eight top-cap triangles are hidden inside that continuous
-    // column junction. Removing only that redundant cap funds part of the
-    // paired-opening redistribution without changing the visible order profile.
-    pushPrism(sink, spot.x, spot.z, 0.21, 0.185, 0.1, baseH, 8, COLUMN_WHITE, false, true);
-    pushPrism(sink, spot.x, spot.z, 0.185, 0.155, baseH, 2.82, 8, COLUMN_WHITE, false, true);
-    pushOrientedBox(sink, spot.x, spot.z, tx, tz, 0.34, 0.34, 2.8, 3.02, COLUMN_WHITE, false);
+    pushPrism(sink, spot.x, spot.z, order.baseBottomRadiusMeters, order.shaftBottomRadiusMeters, 0.1, baseH, 8, COLUMN_WHITE, false, true);
+    pushPrism(sink, spot.x, spot.z, order.shaftBottomRadiusMeters, order.shaftTopRadiusMeters, baseH, order.shaftTopYMeters, 8, COLUMN_WHITE, false, true);
+    pushPrism(sink, spot.x, spot.z, order.shaftTopRadiusMeters, order.capitalTopRadiusMeters, order.shaftTopYMeters, order.capitalTopYMeters, order.capitalSides, COLUMN_WHITE, false, true);
   }
 
   // Repetitive solid ceiling joists replace the former zero-thickness tie
