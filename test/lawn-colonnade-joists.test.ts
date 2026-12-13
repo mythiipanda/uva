@@ -210,7 +210,7 @@ describe("Lawn colonnade ceiling joists", () => {
         }
       }
     }
-    expect(lawnTriangles).toBe(23572);
+    expect(lawnTriangles).toBe(22242);
   });
 
   it("builds a continuous column-line support beam for intermediate joists", () => {
@@ -239,7 +239,7 @@ describe("Lawn colonnade ceiling joists", () => {
     expect(beamSides).toHaveLength(104);
   });
 
-  it("extends the rear-wall plate continuously to the ceiling underside", () => {
+  it("extends the rear-wall plate continuously to the ceiling underside inside each uninterrupted connector run", () => {
     const { axis, section } = placementsBySide();
     const terrain = createTerrainSampler(world.terrain);
     const { triangles } = scanTrimTriangles(axis, section, terrain);
@@ -257,7 +257,7 @@ describe("Lawn colonnade ceiling joists", () => {
         && triangle.localYMax > 2.97
         && triangle.localYMax < 3.03;
     });
-    expect(plateTriangles.length).toBeGreaterThanOrEqual(56);
+    expect(plateTriangles).toHaveLength(42);
   });
 
   it("preserves the HABS connector door census exactly", () => {

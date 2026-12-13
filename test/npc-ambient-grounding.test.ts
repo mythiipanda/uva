@@ -235,8 +235,9 @@ describe("pedestrian surface constraints", () => {
     for (const [vignetteIndex, vignette] of vignettes.entries()) {
       const pair = sitters.slice(vignetteIndex * 2, vignetteIndex * 2 + 2);
       const separation = Math.hypot(pair[0]!.x - pair[1]!.x, pair[0]!.z - pair[1]!.z);
+      expect(separation, `${vignette.id} exact interpersonal spacing`).toBeCloseTo(2.4, 8);
       expect(separation, `${vignette.id} interpersonal spacing`).toBeGreaterThanOrEqual(1.4);
-      expect(separation, `${vignette.id} interpersonal spacing`).toBeLessThanOrEqual(2.4);
+      expect(separation, `${vignette.id} interpersonal spacing`).toBeLessThanOrEqual(2.4 + 1e-9);
       expect(separation, `${vignette.id} capsule overlap`).toBeGreaterThan(1.24);
     }
 

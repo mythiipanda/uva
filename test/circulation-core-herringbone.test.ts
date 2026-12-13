@@ -88,10 +88,11 @@ describe("circulation-core bounded colonnade herringbone", () => {
     // clipped to the same heightfield triangulation used by collision. The
     // herringbone pattern is still carried by one shared texture/material
     // instead of raised joint strips or a duplicate surface. R3DOORCRAFT1 adds
-    // the audited exact +832 painted-door joinery cost, moving the combined
-    // exact census from 24,115 to 24,947 while retaining a hard ceiling.
-    expect(triangleCount(lawn!) + triangleCount(mesh)).toBe(24947);
-    expect(triangleCount(lawn!) + triangleCount(mesh)).toBeLessThanOrEqual(25032);
+    // the audited exact +832 painted-door joinery cost, and the measured
+    // pavilion-front termination lane then subtracts a net exact 1,330 triangles
+    // of interrupted upper construction after minimal end closures.
+    expect(triangleCount(lawn!) + triangleCount(mesh)).toBe(23617);
+    expect(triangleCount(lawn!) + triangleCount(mesh)).toBeLessThanOrEqual(24115);
     expect(triangleCount(lawn!) + triangleCount(mesh)).toBeGreaterThanOrEqual(18000);
     materials.dispose();
   });

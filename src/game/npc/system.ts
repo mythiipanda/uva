@@ -265,6 +265,7 @@ export interface ResolvedStaticSocialVignette {
  * foreground of the signature Lawn axis view.
  */
 const CANONICAL_LAWN_VIEW_SETBACK = { x: -70, z: 130, minDistanceM: 5 };
+const LAWN_SEATED_MEMBER_RADIUS_M = 1.2;
 
 /**
  * Atomic static-social vignettes. A member has no independent authored world
@@ -281,8 +282,8 @@ export const LAWN_SEATED_SOCIAL_VIGNETTES: readonly StaticSocialVignetteDefiniti
     center: { space: "lawn-axis", t: 138, l: -5 },
     orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
     members: [
-      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
-      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+      { role: "east-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 270 }, face: "center" },
     ],
     validation: {
       interpersonalSpacingM: [1.4, 2.4],
@@ -297,8 +298,8 @@ export const LAWN_SEATED_SOCIAL_VIGNETTES: readonly StaticSocialVignetteDefiniti
     center: { space: "lawn-axis", t: 188, l: 15 },
     orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
     members: [
-      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
-      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+      { role: "east-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 270 }, face: "center" },
     ],
     validation: {
       interpersonalSpacingM: [1.4, 2.4],
@@ -313,8 +314,8 @@ export const LAWN_SEATED_SOCIAL_VIGNETTES: readonly StaticSocialVignetteDefiniti
     center: { space: "lawn-axis", t: 265, l: -14 },
     orientation: { reference: "lawn-axis-forward", yawOffsetDeg: 0 },
     members: [
-      { role: "east-member", offset: { radiusM: 0.95, angleDeg: 90 }, face: "center" },
-      { role: "west-member", offset: { radiusM: 0.95, angleDeg: 270 }, face: "center" },
+      { role: "east-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 90 }, face: "center" },
+      { role: "west-member", offset: { radiusM: LAWN_SEATED_MEMBER_RADIUS_M, angleDeg: 270 }, face: "center" },
     ],
     validation: {
       interpersonalSpacingM: [1.4, 2.4],
@@ -422,7 +423,7 @@ export function validateStaticSocialVignette(vignette: ResolvedStaticSocialVigne
   for (const [index, member] of vignette.members.entries()) {
     for (const other of vignette.members.slice(index + 1)) {
       const spacing = distance2D(member.x, member.z, other.x, other.z);
-      if (spacing < minSpacing || spacing > maxSpacing) {
+      if (spacing < minSpacing - 1e-9 || spacing > maxSpacing + 1e-9) {
         errors.push(`${vignette.id}/${member.role}/${other.role}: spacing ${spacing.toFixed(3)} outside [${minSpacing},${maxSpacing}]`);
       }
       if (spacing <= 0.62 * 2) {

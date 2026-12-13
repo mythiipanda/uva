@@ -149,10 +149,13 @@ describe("Academical Village close-range fidelity model", () => {
     // casings, a further exact +920-triangle increase. R3DOORCRAFT1 then
     // replaces continuous graphic door strips with discrete six-panel painted
     // joinery at the audited exact +832-triangle lane allowance.
-    expect(triangleCount(lawn)).toBe(23572);
+    // R3COLONNADETERMINATION1 then subtracts generic ceiling/fascia/roof/
+    // lattice/rear-wall ribbons only inside measured pavilion-front
+    // interruptions, with minimal end closures, for an exact -1,330 triangles.
+    expect(triangleCount(lawn)).toBe(22242);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24947);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(25032);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(23617);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24115);
     expect(triangleCount(pavilions)).toBe(13268);
 
     const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);

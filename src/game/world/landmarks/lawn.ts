@@ -1135,6 +1135,45 @@ interface ColonnadeRun {
  * replacement ribbon keeps its exact provenance and cost discipline. */
   pavingPath: Vec2[];
   columns: ColonnadeColumnPosition[];
+  /** Exact chainage intervals outside measured pavilion-front interruptions.
+   * Only generic connector upper construction is clipped by these intervals;
+   * columns, joists, doors, paving, and collision retain their existing
+   * independent evidence-backed ownership. */
+  upperConstructionIntervals: readonly (readonly [number, number])[];
+}
+
+export const LAWN_COLONNADE_TERMINATION_MODEL = {
+  evidence: "HABS VA,2-CHAR,1B measured elevations/plans show generic connector ceiling, fascia, roof edge, Chinese railing, and rear-wall construction terminating at pavilion masses rather than bridging pavilion fronts",
+  domainMinT: 12,
+  domainMaxT: 198,
+  endpointToleranceMeters: 0.03,
+  capWidthMeters: 3.5,
+  capBottomYMeters: 3.0,
+  capTopYMeters: 3.67,
+} as const;
+
+/** Complement of the existing exact per-side pavilion interruption chainages
+ * inside the rendered connector domain. This helper does not redefine the
+ * measured pavilion widths; it only subtracts those frozen intervals. */
+export function colonnadeUpperConstructionIntervals(
+  section: LawnSection,
+  side: 1 | -1,
+  t0: number = LAWN_COLONNADE_TERMINATION_MODEL.domainMinT,
+  t1: number = LAWN_COLONNADE_TERMINATION_MODEL.domainMaxT,
+): Array<readonly [number, number]> {
+  const intervals = section.colonnadePavilionInterruptions
+    .filter((entry) => entry.side === side)
+    .map((entry) => [Math.max(t0, entry.minT), Math.min(t1, entry.maxT)] as const)
+    .filter((entry) => entry[1] > entry[0])
+    .sort((a, b) => a[0] - b[0]);
+  const out: Array<readonly [number, number]> = [];
+  let cursor = t0;
+  for (const [minT, maxT] of intervals) {
+    if (minT > cursor + 0.05) out.push([cursor, minT] as const);
+    cursor = Math.max(cursor, maxT);
+  }
+  if (t1 > cursor + 0.05) out.push([cursor, t1] as const);
+  return out;
 }
 
 /** Central colonnades follow the measured covered footways rather than the
@@ -1153,6 +1192,7 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
         path,
         pavingPath,
         columns: colonnadeColumnPositions(section, side, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters),
+        upperConstructionIntervals: colonnadeUpperConstructionIntervals(section, side),
       });
     }
   }
@@ -1808,6 +1848,133 @@ function pushColonnadeLongitudinalBeam(sink: GeometrySink, axis: LawnAxis, run: 
   }
 }
 
+function colonnadePathPointAt(run: ColonnadeRun, axis: LawnAxis, t: number): Vec2 {
+  return axisPoint(axis, t, centerlineLateralAt(run, axis, t));
+}
+
+/** Snap only the newly emitted ribbon vertices at the two clipped centerline
+ * endpoints onto the exact Lawn-axis chainage planes. The generic ribbon
+ * helpers correctly use local segment normals inside continuous runs, but a
+ * curved local normal would let the lateral edge project up to roughly a
+ * decimetre past a measured pavilion-front chainage. Moving the endpoint edge
+ * in the axis tangent/lateral basis preserves the authored width exactly while
+ * leaving every interior miter and continuous-run vertex untouched. */
+function snapEmittedRibbonEndpointsToChainagePlanes(
+  sink: GeometrySink,
+  startPosition: number,
+  axis: LawnAxis,
+  path: readonly Vec2[],
+  halfWidth: number,
+  toleranceMeters = 0.22,
+): void {
+  const first = path[0];
+  const last = path[path.length - 1];
+  if (!first || !last) return;
+  const endpoints = [axisCoords(axis, first[0], first[1]), axisCoords(axis, last[0], last[1])];
+  for (let i = startPosition; i < sink.positions.length; i += 3) {
+    const x = sink.positions[i] ?? 0;
+    const z = sink.positions[i + 2] ?? 0;
+    const coord = axisCoords(axis, x, z);
+    let endpoint = endpoints[0]!;
+    let distance = Math.abs(coord.t - endpoint.t);
+    const lastDistance = Math.abs(coord.t - endpoints[1]!.t);
+    if (lastDistance < distance) {
+      endpoint = endpoints[1]!;
+      distance = lastDistance;
+    }
+    if (distance > toleranceMeters) continue;
+    const lateralSign = coord.l >= endpoint.l ? 1 : -1;
+    const targetL = endpoint.l + lateralSign * halfWidth;
+    const [snappedX, snappedZ] = axisPoint(axis, endpoint.t, targetL);
+    sink.positions[i] = snappedX;
+    sink.positions[i + 2] = snappedZ;
+  }
+}
+
+/** Rebuild the coarsened rendered centerline only outside exact pavilion-front
+ * interruption chainages. Original 12 m stations are retained wherever they
+ * remain inside a connector run, so unaffected collinear ribbon pieces keep
+ * their existing positions; only the measured interruption endpoints split
+ * the former continuous ribbons. */
+function interruptedColonnadePaths(run: ColonnadeRun, axis: LawnAxis): Vec2[][] {
+  const baseKnots = run.path
+    .map((point) => axisCoords(axis, point[0], point[1]).t)
+    .sort((a, b) => a - b);
+  const paths: Vec2[][] = [];
+  for (const [minT, maxT] of run.upperConstructionIntervals) {
+    const knots: number[] = [minT];
+    for (const t of baseKnots) {
+      if (t > minT + 1e-6 && t < maxT - 1e-6 && t - knots[knots.length - 1]! > 1e-6) knots.push(t);
+    }
+    if (maxT - knots[knots.length - 1]! > 1e-6) knots.push(maxT);
+    const path = knots.map((t) => colonnadePathPointAt(run, axis, t));
+    if (path.length >= 2) paths.push(path);
+  }
+  return paths;
+}
+
+/** Lattice spans use the same interrupted chainages as the other upper
+ * construction but merge only sub-metre clipping leftovers into the adjacent
+ * original 12 m lattice span. This prevents a fractional clipping artifact
+ * from becoming a compressed floating X-panel while preserving the existing
+ * cadence on all full unaffected spans. */
+function interruptedLatticePaths(run: ColonnadeRun, axis: LawnAxis): Vec2[][] {
+  const paths: Vec2[][] = [];
+  for (const upperPath of interruptedColonnadePaths(run, axis)) {
+    const stations = upperPath.map((point) => ({ point, t: axisCoords(axis, point[0], point[1]).t }));
+    if (stations.length < 2) continue;
+    if (stations.length === 2) {
+      paths.push(upperPath);
+      continue;
+    }
+    const kept = [stations[0]!];
+    for (let i = 1; i < stations.length - 1; i += 1) {
+      const previous = kept[kept.length - 1]!;
+      const current = stations[i]!;
+      const next = stations[i + 1]!;
+      const shortBefore = current.t - previous.t < 0.9;
+      const shortAfter = next.t - current.t < 0.9;
+      if (!shortBefore && !shortAfter) kept.push(current);
+    }
+    kept.push(stations[stations.length - 1]!);
+    if (kept.length >= 2) paths.push(kept.map((station) => station.point));
+  }
+  return paths;
+}
+
+/** Single minimal orthogonal closure at each newly terminated roof-edge end.
+ * The cap faces back into the terminated connector run, closing the visible
+ * roof-edge cross-section while its outer edge remains embedded in the measured
+ * pavilion bearing margin. It spans only the already rendered maximum fascia
+ * width; it does not add a pilaster, projection, ornament, or lower wall return. */
+function pushColonnadeTerminationCaps(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
+  const model = LAWN_COLONNADE_TERMINATION_MODEL;
+  const lx = axis.dz;
+  const lz = -axis.dx;
+  const caps: Array<{ t: number; outwardSign: 1 | -1 }> = [];
+  for (const [minT, maxT] of run.upperConstructionIntervals) {
+    if (minT > model.domainMinT + 0.05) caps.push({ t: minT, outwardSign: -1 });
+    if (maxT < model.domainMaxT - 0.05) caps.push({ t: maxT, outwardSign: 1 });
+  }
+  for (const cap of caps) {
+    const [x, z] = colonnadePathPointAt(run, axis, cap.t);
+    const outwardX = cap.outwardSign * axis.dx;
+    const outwardZ = cap.outwardSign * axis.dz;
+    pushSingleSidedVerticalPanel(
+      sink,
+      x,
+      z,
+      lx,
+      lz,
+      model.capWidthMeters,
+      model.capBottomYMeters,
+      model.capTopYMeters,
+      TRIM_WHITE,
+      verticalPanelNormalSign(lx, lz, -outwardX, -outwardZ),
+    );
+  }
+}
+
 function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun, world: WorldSnapshot): void {
   const { side, path } = run;
   const tx = axis.dx;
@@ -1815,13 +1982,22 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun,
   const lx = axis.dz;
   const lz = -axis.dx;
 
-  pushRibbonUnderside(sink, path, 3.02, 3.0, COLONNADE_CEILING_PLASTER);
-  // Three stepped fascia tiers preserve the cornice depth without paying for
-  // a fourth nearly coplanar strip in every 6 m segment.
-  pushWallStrip(sink, path, 3.02, 0.18, TRIM_WHITE, 3.0, false);
-  pushWallStrip(sink, path, 3.3, 0.22, COLUMN_WHITE, 3.18, false);
-  pushWallStrip(sink, path, 3.5, 0.26, TRIM_WHITE, 3.4);
-  pushFlatRibbon(sink, path, 3.18, 3.67, ROOF_SLATE);
+  const upperConstructionPaths = interruptedColonnadePaths(run, axis);
+  const emitSnappedUpperRibbon = (upperPath: readonly Vec2[], width: number, emit: () => void): void => {
+    const startPosition = sink.positions.length;
+    emit();
+    snapEmittedRibbonEndpointsToChainagePlanes(sink, startPosition, axis, upperPath, width / 2);
+  };
+  for (const upperPath of upperConstructionPaths) {
+    emitSnappedUpperRibbon(upperPath, 3.02, () => pushRibbonUnderside(sink, upperPath, 3.02, 3.0, COLONNADE_CEILING_PLASTER));
+    // Three stepped fascia tiers preserve the cornice depth without paying for
+    // a fourth nearly coplanar strip in every 6 m segment.
+    emitSnappedUpperRibbon(upperPath, 3.02, () => pushWallStrip(sink, upperPath, 3.02, 0.18, TRIM_WHITE, 3.0, false));
+    emitSnappedUpperRibbon(upperPath, 3.3, () => pushWallStrip(sink, upperPath, 3.3, 0.22, COLUMN_WHITE, 3.18, false));
+    emitSnappedUpperRibbon(upperPath, 3.5, () => pushWallStrip(sink, upperPath, 3.5, 0.26, TRIM_WHITE, 3.4));
+    emitSnappedUpperRibbon(upperPath, 3.18, () => pushFlatRibbon(sink, upperPath, 3.18, 3.67, ROOF_SLATE));
+  }
+  pushColonnadeTerminationCaps(sink, axis, run);
 
   const columnSpots = run.columns;
   const order = LAWN_COLONNADE_ORDER_MODEL;
@@ -1848,46 +2024,54 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun,
   // sits directly on the roof fascia and uses thinner, tighter wood fretwork:
   // the evidence supports the repeated railing silhouette, but the prior coarse
   // oversized X grid read as a sequence of schematic arches in close views.
-  const outer: Vec2[] = path.map((p) => {
-    const c = axisCoords(axis, p[0], p[1]);
-    return axisPoint(axis, c.t, c.l - side * 1.5);
-  });
-  for (let i = 0; i < outer.length - 1; i += 1) {
-    pushAcademicalRailLattice(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.67, 0.68, TRIM_WHITE, 1.15, i === outer.length - 2);
+  for (const upperPath of interruptedLatticePaths(run, axis)) {
+    const outer: Vec2[] = upperPath.map((p) => {
+      const c = axisCoords(axis, p[0], p[1]);
+      return axisPoint(axis, c.t, c.l - side * 1.5);
+    });
+    for (let i = 0; i < outer.length - 1; i += 1) {
+      pushAcademicalRailLattice(sink, outer[i]![0], outer[i]![1], outer[i + 1]![0], outer[i + 1]![1], 3.67, 0.68, TRIM_WHITE, 1.15, i === outer.length - 2);
+    }
   }
 
   // Continuous brick rear wall. The covered walk is a room-depth pedestrian
   // order, not a freestanding white screen: the brick wall physically closes
   // the back of the walk while the door/window assemblies below remain visually
   // recessed behind proud architraves; the uncut measured room massing is an explicit omission.
-  const rearWallPath: Vec2[] = colonnadeRearWallPath(axis, run);
+  const rearWallPaths: Vec2[][] = upperConstructionPaths.map((upperPath) => upperPath.map((p) => {
+    const c = axisCoords(axis, p[0], p[1]);
+    return axisPoint(axis, c.t, c.l + side * 1.2);
+  }));
   const normalX = -side * lx;
   const normalZ = -side * lz;
-  for (let i = 0; i < rearWallPath.length - 1; i += 1) {
-    const a = rearWallPath[i]!;
-    const b = rearWallPath[i + 1]!;
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    const length = Math.hypot(dx, dz);
-    if (length < 1e-6) continue;
-    const cx = (a[0] + b[0]) / 2;
-    const cz = (a[1] + b[1]) / 2;
-    const faceSign = verticalPanelNormalSign(dx / length, dz / length, normalX, normalZ);
-    // Zero-thickness walk-facing masonry and plate surfaces replace the prior
-    // double-sided strip: generic measured room massing already supplies the
-    // hidden backing volume, so the room-facing duplicate faces are redundant.
-    pushSingleSidedVerticalPanel(sink, cx, cz, dx, dz, length + 0.045, 0.06, 2.72, BRICK, faceSign);
-    // Continue the painted wall plate to the ceiling underside. The former
-    // 120 mm open slot read as a dark construction break rather than a bearing
-    // surface for the repetitive joist field.
-    pushSingleSidedVerticalPanel(sink, cx + normalX * 0.025, cz + normalZ * 0.025, dx, dz, length + 0.055, 2.72, 3.0, TRIM_WHITE, faceSign);
+  for (const rearWallPath of rearWallPaths) {
+    for (let i = 0; i < rearWallPath.length - 1; i += 1) {
+      const a = rearWallPath[i]!;
+      const b = rearWallPath[i + 1]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const length = Math.hypot(dx, dz);
+      if (length < 1e-6) continue;
+      const cx = (a[0] + b[0]) / 2;
+      const cz = (a[1] + b[1]) / 2;
+      const faceSign = verticalPanelNormalSign(dx / length, dz / length, normalX, normalZ);
+      // Zero-thickness walk-facing masonry and plate surfaces replace the prior
+      // double-sided strip: generic measured room massing already supplies the
+      // hidden backing volume, so the room-facing duplicate faces are redundant.
+      pushSingleSidedVerticalPanel(sink, cx, cz, dx, dz, length + 0.045, 0.06, 2.72, BRICK, faceSign);
+      // Continue the painted wall plate to the ceiling underside. The former
+      // 120 mm open slot read as a dark construction break rather than a bearing
+      // surface for the repetitive joist field.
+      pushSingleSidedVerticalPanel(sink, cx + normalX * 0.025, cz + normalZ * 0.025, dx, dz, length + 0.055, 2.72, 3.0, TRIM_WHITE, faceSign);
+    }
   }
 
   // End responds terminate the measured covered-walk order where each run
   // meets the pavilion/Rotunda-end mass. They are restrained rectangular
   // pilaster strips rather than invented ornament, and capless side faces keep
   // their cost bounded because the entablature and paving close the ends.
-  for (const endPoint of [rearWallPath[0], rearWallPath[rearWallPath.length - 1]]) {
+  const fullRearWallPath: Vec2[] = colonnadeRearWallPath(axis, run);
+  for (const endPoint of [fullRearWallPath[0], fullRearWallPath[fullRearWallPath.length - 1]]) {
     if (!endPoint) continue;
     pushOrientedBox(sink, endPoint[0], endPoint[1], tx, tz, 0.32, 0.14, 0.08, 2.88, TRIM_WHITE, false);
   }

@@ -17,7 +17,8 @@ const world = worldJson as unknown as WorldSnapshot;
 const axis = lawnAxis(world)!;
 const collision = createCollisionSystem(world);
 const terrain = createTerrainSampler(world.terrain);
-const north = resolveLawnSeatedSocialVignettes(axis).find((vignette) => vignette.id === "lawn-north-seated-conversation")!;
+const seatedVignettes = resolveLawnSeatedSocialVignettes(axis);
+const north = seatedVignettes.find((vignette) => vignette.id === "lawn-north-seated-conversation")!;
 const DEFAULT_SPAWN = { x: -61.56, z: 144.46, yaw: -0.35009 };
 const WINTER_SUNSET_HOUR = 16.161204178537155;
 const CANONICAL_VIEW = { x: -70, z: 130, yaw: 2.93 };
@@ -61,37 +62,83 @@ function productionWinterSystem() {
   return { system, ctx };
 }
 
+function sittingDetailForwardBoundM(): number {
+  const npc: NpcState = {
+    id: "sitting-forward-bound-proof",
+    kind: "sitter",
+    x: 0,
+    z: 0,
+    heading: 0,
+    speed: 0,
+    activity: "sitting",
+    phase: 0,
+  };
+  const object = createNpcObject(npc);
+  syncNpcObject(object, npc, 0, 0, 20);
+  let forwardBound = -Infinity;
+  object.getObjectByName("npc-detail")?.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    node.geometry.computeBoundingBox();
+    forwardBound = Math.max(forwardBound, node.geometry.boundingBox?.max.z ?? -Infinity);
+  });
+  return forwardBound;
+}
+
 describe("firstscreen seated-composition correction", () => {
-  it("resolves the north vignette at exact Lawn-axis t=138,l=-5 and the audited member positions", () => {
-    const center = axisCoords(axis, north.center[0], north.center[1]);
-    expect(center.t).toBeCloseTo(138, 8);
-    expect(center.l).toBeCloseTo(-5, 8);
-    expect(north.center[0]).toBeCloseTo(-58.68498, 4);
-    expect(north.center[1]).toBeCloseTo(125.46334, 4);
+  it("keeps all three centers unchanged, all six member radii exactly 1.20m, and the corrected north positions", () => {
+    const expectedCenters = new Map([
+      ["lawn-north-seated-conversation", { t: 138, l: -5, x: -58.68498, z: 125.46334 }],
+      ["lawn-crossing-seated-conversation", { t: 188, l: 15, x: -59.86430, z: 179.30207 }],
+      ["lawn-south-seated-conversation", { t: 265, l: -14, x: -116.70369, z: 238.79396 }],
+    ]);
+    expect(seatedVignettes.map((vignette) => vignette.id)).toEqual([...expectedCenters.keys()]);
+    for (const vignette of seatedVignettes) {
+      const expected = expectedCenters.get(vignette.id)!;
+      const center = axisCoords(axis, vignette.center[0], vignette.center[1]);
+      expect(center.t, `${vignette.id} center t`).toBeCloseTo(expected.t, 8);
+      expect(center.l, `${vignette.id} center l`).toBeCloseTo(expected.l, 8);
+      expect(vignette.center[0], `${vignette.id} center x`).toBeCloseTo(expected.x, 4);
+      expect(vignette.center[1], `${vignette.id} center z`).toBeCloseTo(expected.z, 4);
+      expect(vignette.members).toHaveLength(2);
+      for (const member of vignette.members) expect(member.offsetRadiusM, `${vignette.id}/${member.role} radius`).toBe(1.2);
+    }
     expect(north.members.map((member) => [member.x, member.z])).toEqual([
-      [expect.closeTo(-57.81086, 4), expect.closeTo(125.83539, 4)],
-      [expect.closeTo(-59.55909, 4), expect.closeTo(125.09128, 4)],
+      [expect.closeTo(-57.58083, 4), expect.closeTo(125.93330, 4)],
+      [expect.closeTo(-59.78912, 4), expect.closeTo(124.99338, 4)],
     ]);
   });
 
-  it("keeps both members collision-free, terrain-grounded, outside terrace hazard bands, and clear of circulation", () => {
-    for (const member of north.members) {
-      const coords = axisCoords(axis, member.x, member.z);
-      for (const terraceT of LAWN_TERRACE_EDGE_TS) {
-        expect(Math.abs(coords.t - terraceT), `${member.role} terrace t${terraceT}`).toBeGreaterThan(2.8);
+  it("keeps all six members collision-free, terrain-grounded, outside terrace hazard bands, and clear of circulation", () => {
+    for (const vignette of seatedVignettes) {
+      for (const member of vignette.members) {
+        const label = `${vignette.id}/${member.role}`;
+        const coords = axisCoords(axis, member.x, member.z);
+        for (const terraceT of LAWN_TERRACE_EDGE_TS) {
+          expect(Math.abs(coords.t - terraceT), `${label} terrace t${terraceT}`).toBeGreaterThan(2.8);
+        }
+        const groundY = sampleNpcGround(collision, member.x, member.z);
+        expect(groundY, `${label} ground`).toBeCloseTo(terrain.sampleHeight(member.x, member.z), 5);
+        expect(collision.resolveCapsule(member.x, member.z, 0.62, groundY + 0.03, groundY + 1.95), label).toHaveLength(0);
+        expectClearOfAuthoredLawnCirculation(member.x, member.z);
       }
-      const groundY = sampleNpcGround(collision, member.x, member.z);
-      expect(groundY, `${member.role} ground`).toBeCloseTo(terrain.sampleHeight(member.x, member.z), 5);
-      expect(collision.resolveCapsule(member.x, member.z, 0.62, groundY + 0.03, groundY + 1.95), member.role).toHaveLength(0);
-      expectClearOfAuthoredLawnCirculation(member.x, member.z);
     }
   });
 
-  it("preserves interpersonal spacing and capsule non-overlap", () => {
-    const separation = Math.hypot(north.members[0]!.x - north.members[1]!.x, north.members[0]!.z - north.members[1]!.z);
-    expect(separation).toBeGreaterThanOrEqual(1.4);
-    expect(separation).toBeLessThanOrEqual(2.4);
-    expect(separation).toBeGreaterThan(1.24);
+  it("sets member-center spacing exactly 2.40m inside the existing envelope with deterministic toe-tip clearance", () => {
+    const sittingForwardBound = sittingDetailForwardBoundM();
+    expect(sittingForwardBound).toBeCloseTo(0.898743, 5);
+    for (const vignette of seatedVignettes) {
+      const separation = Math.hypot(vignette.members[0]!.x - vignette.members[1]!.x, vignette.members[0]!.z - vignette.members[1]!.z);
+      expect(separation, `${vignette.id} exact spacing`).toBeCloseTo(2.4, 8);
+      expect(separation, `${vignette.id} spacing envelope lower`).toBeGreaterThanOrEqual(1.4);
+      expect(separation, `${vignette.id} spacing envelope upper`).toBeLessThanOrEqual(2.4 + 1e-9);
+      expect(separation, `${vignette.id} capsule overlap`).toBeGreaterThan(1.24);
+      expect(separation - 2 * sittingForwardBound, `${vignette.id} opposite toe-tip clearance`).toBeCloseTo(0.602513, 5);
+      for (const member of vignette.members) {
+        const expectedHeading = Math.atan2(vignette.center[0] - member.x, vignette.center[1] - member.z);
+        expect(member.heading, `${vignette.id}/${member.role} faces center`).toBeCloseTo(expectedHeading, 8);
+      }
+    }
   });
 
   it("puts both north members in the exact default winter firstscreen walking-scale forward cone", () => {
@@ -116,6 +163,7 @@ describe("firstscreen seated-composition correction", () => {
     expect(counts.get("frisbee") ?? 0).toBe(0);
     expect(counts.get("jogger") ?? 0).toBe(0);
     expect(system.npcs).toHaveLength(60);
+    expect(system.npcs.map((npc) => npc.id)).toEqual(Array.from({ length: 60 }, (_, index) => `npc-${index}`));
   });
 
   it("preserves canonical Lawn foreground setback and north-pair angular separation", () => {

@@ -1690,6 +1690,107 @@ function findLawnArea(world: WorldSnapshot, axis: LawnAxis): string | null {
  * a column row facing the grass, a brick back wall, and a white beam with a
  * slate cap running between the pavilion fronts on each side.
  */
+/** Exact complement of the already measured per-side pavilion interruption
+ * chainages for the legacy Lawn connector beam/roof ribbons. This local helper
+ * only subtracts frozen chainages; it does not alter heights, widths, columns,
+ * terrain sampling, collision, or centerline evidence. */
+function lawnColonnadeUpperIntervals(
+  section: NonNullable<ReturnType<typeof buildLawnSection>>,
+  side: 1 | -1,
+  t0: number,
+  t1: number,
+): Array<readonly [number, number]> {
+  const interruptions = section.colonnadePavilionInterruptions
+    .filter((entry) => entry.side === side)
+    .map((entry) => [Math.max(t0, entry.minT), Math.min(t1, entry.maxT)] as const)
+    .filter((entry) => entry[1] > entry[0])
+    .sort((a, b) => a[0] - b[0]);
+  const out: Array<readonly [number, number]> = [];
+  let cursor = t0;
+  for (const [minT, maxT] of interruptions) {
+    if (minT > cursor + 0.05) out.push([cursor, minT] as const);
+    cursor = Math.max(cursor, maxT);
+  }
+  if (t1 > cursor + 0.05) out.push([cursor, t1] as const);
+  return out;
+}
+
+function sampledLawnPathPointAt(path: readonly Vec2[], axis: LawnAxis, t: number): Vec2 {
+  const stations = path.map((point) => ({ point, coord: axisCoords(axis, point[0], point[1]) })).sort((a, b) => a.coord.t - b.coord.t);
+  if (stations.length === 0) return [0, 0];
+  if (t <= stations[0]!.coord.t) return stations[0]!.point;
+  for (let i = 0; i < stations.length - 1; i += 1) {
+    const a = stations[i]!;
+    const b = stations[i + 1]!;
+    if (t <= b.coord.t) {
+      const f = (t - a.coord.t) / Math.max(1e-6, b.coord.t - a.coord.t);
+      const l = a.coord.l + (b.coord.l - a.coord.l) * f;
+      return axisPoint(axis, t, l);
+    }
+  }
+  return stations[stations.length - 1]!.point;
+}
+
+function interruptedLegacyColonnadePaths(path: readonly Vec2[], axis: LawnAxis, intervals: readonly (readonly [number, number])[]): Vec2[][] {
+  const baseKnots = path.map((point) => axisCoords(axis, point[0], point[1]).t).sort((a, b) => a - b);
+  const out: Vec2[][] = [];
+  for (const [minT, maxT] of intervals) {
+    const knots = [minT];
+    for (const t of baseKnots) {
+      if (t > minT + 1e-6 && t < maxT - 1e-6 && t - knots[knots.length - 1]! > 1e-6) knots.push(t);
+    }
+    if (maxT - knots[knots.length - 1]! > 1e-6) knots.push(maxT);
+    const clipped = knots.map((t) => sampledLawnPathPointAt(path, axis, t));
+    if (clipped.length >= 2) out.push(clipped);
+  }
+  return out;
+}
+
+/** Emit a legacy clipped beam/roof ribbon whose two interruption end planes
+ * are exact Lawn-axis chainage planes. The shared ribbon primitives orient all
+ * lateral edges normal to each local segment; that is correct inside continuous
+ * curved runs, but at a clipped end it leaks the outside edge along axis `t`.
+ * Only the newly appended endpoint vertices are redistributed in the orthogonal
+ * axis basis, preserving width and every interior vertex exactly. */
+function emitLegacyColonnadeRibbonWithAxisEndPlanes(
+  axis: LawnAxis,
+  path: readonly Vec2[],
+  width: number,
+  sinkFor: SinkResolver,
+  emit: (trackingSinkFor: SinkResolver) => void,
+): void {
+  const first = path[0];
+  const last = path[path.length - 1];
+  if (!first || !last) return;
+  const endpoints = [axisCoords(axis, first[0], first[1]), axisCoords(axis, last[0], last[1])];
+  const starts = new Map<GeometrySink, number>();
+  const trackingSinkFor: SinkResolver = (x, z) => {
+    const sink = sinkFor(x, z);
+    if (!starts.has(sink)) starts.set(sink, sink.positions.length);
+    return sink;
+  };
+  emit(trackingSinkFor);
+  const halfWidth = width / 2;
+  for (const [sink, startPosition] of starts) {
+    for (let i = startPosition; i < sink.positions.length; i += 3) {
+      const coord = axisCoords(axis, sink.positions[i] ?? 0, sink.positions[i + 2] ?? 0);
+      let endpoint = endpoints[0]!;
+      let distance = Math.abs(coord.t - endpoint.t);
+      const lastDistance = Math.abs(coord.t - endpoints[1]!.t);
+      if (lastDistance < distance) {
+        endpoint = endpoints[1]!;
+        distance = lastDistance;
+      }
+      if (distance > 0.22) continue;
+      const lateralSign = coord.l >= endpoint.l ? 1 : -1;
+      const targetL = endpoint.l + lateralSign * halfWidth;
+      const [snappedX, snappedZ] = axisPoint(axis, endpoint.t, targetL);
+      sink.positions[i] = snappedX;
+      sink.positions[i + 2] = snappedZ;
+    }
+  }
+}
+
 function emitLawnColonnades(
   world: WorldSnapshot,
   axis: LawnAxis,
@@ -1705,8 +1806,15 @@ function emitLawnColonnades(
 
     // LAWN3 owns the walking floor in the measured herringbone strip mesh;
     // the legacy flat ribbon is deliberately not duplicated underneath it.
-    pushWallStripTo(path, 2.7, 0.5, TRIM_WHITE, 2.85, sinkFor);
-    pushFlatRibbonTo(path, 3.0, 3.36, ROOF_SLATE, sinkFor);
+    const upperPaths = interruptedLegacyColonnadePaths(path, axis, lawnColonnadeUpperIntervals(section, side, 12, 198));
+    for (const upperPath of upperPaths) {
+      emitLegacyColonnadeRibbonWithAxisEndPlanes(axis, upperPath, 2.7, sinkFor, (trackingSinkFor) => {
+        pushWallStripTo(upperPath, 2.7, 0.5, TRIM_WHITE, 2.85, trackingSinkFor);
+      });
+      emitLegacyColonnadeRibbonWithAxisEndPlanes(axis, upperPath, 3.0, sinkFor, (trackingSinkFor) => {
+        pushFlatRibbonTo(upperPath, 3.0, 3.36, ROOF_SLATE, trackingSinkFor);
+      });
+    }
     // The legacy positive-brick solid back strip (`pushWallStripTo` offset
     // side*0.95, thickness 0.55, height 2.75) is intentionally absent. The
     // authored landmark-the-lawn colonnade owns a continuous rear wall over
