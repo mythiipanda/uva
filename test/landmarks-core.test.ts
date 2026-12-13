@@ -188,7 +188,7 @@ describe("photo-informed core landmarks", () => {
     materials.dispose();
   });
 
-  it("builds the measured transverse tie rhythm along both covered walks within the documented Lawn cost", () => {
+  it("eliminates zero-thickness transverse tie planes along both covered walks within the documented Lawn cost", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(world, materials);
     const lawn = result.group.getObjectByName("landmark-the-lawn");
@@ -196,7 +196,7 @@ describe("photo-informed core landmarks", () => {
     expect(lawn).toBeTruthy();
     expect(axis).toBeTruthy();
 
-    expect(colonnadeTiePanelTriangles(lawn!, axis!)).toBe(115 * 4);
+    expect(colonnadeTiePanelTriangles(lawn!, axis!)).toBe(0);
     expect(triangleCount(lawn!)).toBeLessThanOrEqual(24500);
     materials.dispose();
   });

@@ -141,12 +141,14 @@ describe("Academical Village close-range fidelity model", () => {
     expect(triangleCount(rotunda)).toBe(10069);
     // R3OPENINGS1 deletes the unsupported continuous paired door+window
     // lattice and replaces it with 52 evidence-census door-only assemblies.
-    // The literal PR144 combined baseline was exactly 24,007 triangles
-    // (22,632 lawn plus 1,375 herringbone); this is a 3,052-triangle
-    // landmark reduction rather than additive triangle slop.
-    expect(triangleCount(lawn)).toBe(19580);
+    // R3COLONNADEJOIST1 then replaces 460 zero-thickness tie triangles with
+    // 2,544 bounded solid-joist triangles plus 156 clipped column-line beam
+    // triangles, a net +2,240 visible-construction increase over the PR146
+    // census while remaining below the literal PR144 combined baseline of
+    // 24,007 triangles.
+    expect(triangleCount(lawn)).toBe(21820);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(20955);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(23195);
     expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24007);
     expect(triangleCount(pavilions)).toBe(13268);
 
