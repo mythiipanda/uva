@@ -263,11 +263,13 @@ describe("vegetation scene cost", () => {
     expect(midInstances).toBeLessThanOrEqual(150);
     expect(farInstances).toBeGreaterThan(500);
     // The logical census includes frustum-visible parent cells, not only the
-    // individually centered trees. Correct cold-boot ownership raises this exact
-    // close-tree census to 62,840 because nearby cells no longer begin life in
-    // cheaper origin-seeded tiers; keep only a small deterministic headroom while
-    // remaining far below the stricter browser-rendered +75k cap.
-    expect(scaffolds.logicalInstanceTriangles).toBeLessThanOrEqual(63000);
+    // individually centered trees. Correct cold-boot ownership raised the exact
+    // close-tree census to 62,840. R1WINTERSCAFFOLD1 then deliberately replaces
+    // each mid crown's 192 triangles with exactly 288 under its audit ceiling;
+    // at the deterministic 122-instance census below, that is exactly +11,712
+    // logical triangle-equivalents, so pin the resulting census exactly rather
+    // than weakening the budget.
+    expect(scaffolds.logicalInstanceTriangles).toBe(74552);
     renderer.dispose();
   }, 30_000);
 
