@@ -10,6 +10,7 @@ import { createFrontageIndex } from "../src/game/world/frontage";
 import { ensureCCW, polygonCentroid, simplifyRing } from "../src/game/world/geo";
 import {
   architectureBuildingWithLawnRangeEvidence,
+  LAWN_RANGE_CHIMNEY_TRIANGLES_PER_CHIMNEY,
   LAWN_RANGE_MASSING_EVIDENCE_ENTRIES,
   LAWN_RANGE_MASSING_TARGET_IDS,
   lawnRangeMassingEvidenceFor,
@@ -278,12 +279,12 @@ describe("exact Lawn connector one-story massing evidence", () => {
     }
   });
 
-  it("does not increase target shell/detail triangles versus the deterministic accb87f baseline", () => {
-    const baselineTriangles = new Map<string, number>([
+  it("keeps deterministic pre-chimney shell/detail triangles plus the exact appended chimney budget", () => {
+    const preChimneyTriangles = new Map<string, number>([
       ["w339379991", 28],
       ["w339379993", 28],
       ["w339379992", 28],
-      ["w339379990", 156],
+      ["w339379990", 58],
       ["w339377833", 28],
       ["w339377834", 28],
       ["w339377828", 32],
@@ -297,7 +298,10 @@ describe("exact Lawn connector one-story massing evidence", () => {
       const centroid = polygonCentroid(ring);
       const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
       const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
-      expect(solid.triangleCount + glazing.triangleCount).toBeLessThanOrEqual(baselineTriangles.get(id)!);
+      const evidence = lawnRangeMassingEvidenceFor(id)!;
+      expect(solid.triangleCount + glazing.triangleCount).toBe(
+        preChimneyTriangles.get(id)! + evidence.chimneys.count * LAWN_RANGE_CHIMNEY_TRIANGLES_PER_CHIMNEY,
+      );
     }
   });
 
