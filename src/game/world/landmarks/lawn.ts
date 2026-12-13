@@ -49,7 +49,11 @@ const HERRINGBONE_BORDER_LIGHT = 0xbe9169;
 // without moving the surface plane or changing global lighting.
 const STUDENT_DOOR_PAINT = 0xf0e9d8;
 const STUDENT_DOOR_CASING_PAINT = 0xf7f2e6;
-const STUDENT_DOOR_PANEL_SHADOW = 0x6b6458;
+// Painted six-panel joinery remains in the same warm off-white family as the
+// leaf. The panel fields are only a restrained plaster/wood shadow step darker;
+// the prior near-black continuous graphic strips are deliberately absent.
+const STUDENT_DOOR_JOINERY_PAINT = 0xf5edde;
+const STUDENT_DOOR_PANEL_FIELD = 0xcfc3ae;
 const COLONNADE_CEILING_PLASTER = 0xe4ddcf;
 
 export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
@@ -1116,10 +1120,10 @@ export const LAWN_COLONNADE_OPENING_MODEL = {
   doorPanelColumnCount: 2,
   transomAssemblyCount: 0,
   targetDoorCount: LAWN_RANGE_DOOR_TOTAL_CENSUS,
-  maxTrianglesPerDoor: 16,
-  trianglesPerDoor: 14,
-  construction: "exactly one door assembly per transcribed student-room center in the eight approved connector ranges; beveled side/head casing, full-height pale six-panel-type leaf, no walk-facing window/shutter/sash geometry, no door sill rectangle, no unsupported glazed transom, no punched room massing",
-  inference: "Exact hinge side, panel molding dimensions, pale paint schedule, and bevel angles are bounded inference; door centers are fixed HABS transcription derivations rather than a continuous cadence.",
+  maxTrianglesPerDoor: 40,
+  trianglesPerDoor: 30,
+  construction: "exactly one door assembly per transcribed student-room center in the eight approved connector ranges; beveled side/head casing, full-height pale leaf backing, six discrete subdued panel fields in two columns by three rows, restrained painted stile/interior-rail layers, no walk-facing window/shutter/sash geometry, no door sill rectangle, no unsupported glazed transom, no punched room massing",
+  inference: "Exact hinge side, panel molding dimensions, rail/stile widths, row rhythm, pale paint schedule, and bevel angles are bounded low-poly inference rather than millimeter-accurate millwork transcription; door centers are fixed HABS transcription derivations rather than a continuous cadence.",
 } as const;
 
 interface ColonnadeRun {
@@ -1615,21 +1619,55 @@ function pushColonnadeDoorPanels(
   nz: number,
 ): void {
   const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
-  // Door panel moldings sit just proud of the leaf while remaining recessed
-  // behind the 125 mm outer architrave arris. Distinct 4 mm layer steps avoid
-  // coplanar z-fighting at glancing interior proof angles.
-  const detailOffset = LAWN_COLONNADE_OPENING_MODEL.doorLeafPlaneOffsetMeters + 0.004;
-  const detailX = x + nx * detailOffset;
-  const detailZ = z + nz * detailOffset;
-  // Six-panel-type leaf grammar: one center vertical stile cue plus two
-  // interior horizontal rail cues divide the leaf into two columns and three
-  // rows. The prior pair of vertical cues produced a three-column/nine-panel
-  // reading contradicted by the walking-scale reference.
-  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.055, 0.18, 2.16, STUDENT_DOOR_PANEL_SHADOW, faceSign);
+  const model = LAWN_COLONNADE_OPENING_MODEL;
+  // Millimeter-scale layered construction inference. The uncut leaf backing
+  // remains at the frozen 58 mm plane; discrete panel fields are a 2 mm
+  // walkward visual-recess proxy, painted stiles rise to 68 mm, and interior
+  // rails rise to 72 mm. All remain far behind the 125 mm architrave arris and
+  // in front of the 34 mm backing plane. These are bounded low-poly relative
+  // proportions, not millimeter-accurate millwork transcription.
+  const panelOffset = model.doorLeafPlaneOffsetMeters + 0.002;
+  const stileOffset = model.doorLeafPlaneOffsetMeters + 0.010;
+  const railOffset = model.doorLeafPlaneOffsetMeters + 0.014;
+  const centerAt = (u: number, offset: number): readonly [number, number] => [
+    x + tx * u + nx * offset,
+    z + tz * u + nz * offset,
+  ];
+  const pushRectangle = (u: number, offset: number, width: number, y0: number, y1: number, hex: number): void => {
+    const [cx, cz] = centerAt(u, offset);
+    pushSingleSidedVerticalPanel(sink, cx, cz, tx, tz, width, y0, y1, hex, faceSign);
+  };
+
+  // Six discrete subdued panel fields are the dominant reading, matching the
+  // robust two-column/three-row HABS elevation rhythm. The direct elevation
+  // crop contradicts large modern-looking fields: the readable rectangles are
+  // small and approximately equal, with broad pale painted leaf margins. Exact
+  // width/spacing remains bounded inference because the scanned elevation lines
+  // do not support millimeter-scale millwork measurement. No field spans across
+  // a rail or stile, so they cannot merge into the rejected continuous plus sign.
+  const panelWidth = 0.15;
+  for (const columnU of [-0.15, 0.15]) {
+    for (const [y0, y1] of [
+      [0.36, 0.60],
+      [1.18, 1.42],
+      [1.78, 2.02],
+    ] as const) {
+      pushRectangle(columnU, panelOffset, panelWidth, y0, y1, STUDENT_DOOR_PANEL_FIELD);
+    }
+  }
+
+  // Restrained pale painted wood stiles and the two interior rails physically
+  // frame those fields. They intentionally stay close to the leaf albedo rather
+  // than becoming near-black graphic lines. Distinct 4 mm layer steps prevent
+  // coplanar overlap at stile/rail crossings and glancing z-fighting.
+  const leafBottom = model.doorSillYMeters;
+  const leafTop = model.doorHeadYMeters - 0.04;
+  for (const side of [-1, 1]) {
+    pushRectangle(side * 0.415, stileOffset, 0.09, leafBottom, leafTop, STUDENT_DOOR_JOINERY_PAINT);
+  }
+  pushRectangle(0, stileOffset, 0.10, leafBottom, leafTop, STUDENT_DOOR_JOINERY_PAINT);
   for (const y of [1.02, 1.62]) {
-    // Rails are 4 mm proud of the stile cue, avoiding coplanar cross overlap
-    // while retaining the restrained paneled-door reading.
-    pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, 0.74, y - 0.026, y + 0.026, STUDENT_DOOR_PANEL_SHADOW, faceSign);
+    pushRectangle(0, railOffset, 0.74, y - 0.055, y + 0.055, STUDENT_DOOR_JOINERY_PAINT);
   }
 }
 

@@ -146,11 +146,13 @@ describe("Academical Village close-range fidelity model", () => {
     // triangles, a net +2,240 visible-construction increase over the PR146
     // census. R3COLONNADEORDER1 then removes each hidden square abacus and
     // reinvests those triangles plus a bounded +8/column in visible capital
-    // casings, a further exact +920-triangle increase.
-    expect(triangleCount(lawn)).toBe(22740);
+    // casings, a further exact +920-triangle increase. R3DOORCRAFT1 then
+    // replaces continuous graphic door strips with discrete six-panel painted
+    // joinery at the audited exact +832-triangle lane allowance.
+    expect(triangleCount(lawn)).toBe(23572);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24115);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24200);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24947);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(25032);
     expect(triangleCount(pavilions)).toBe(13268);
 
     const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);
@@ -163,7 +165,7 @@ describe("Academical Village close-range fidelity model", () => {
       unsupportedTransomCount: 0,
       roomMassPunctureCount: 0,
       coplanarDuplicateTrimCount: 0,
-      correctedTargetDoorTriangles: 728,
+      correctedTargetDoorTriangles: 1560,
       legacyOutsideTargetCount: 0,
     });
     expect(openingScan.perSide["1"]).toMatchObject({ bays: 26, doors: 26, shutteredWindows: 0, columns: 59 });

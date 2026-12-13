@@ -210,7 +210,7 @@ describe("Lawn colonnade ceiling joists", () => {
         }
       }
     }
-    expect(lawnTriangles).toBe(22740);
+    expect(lawnTriangles).toBe(23572);
   });
 
   it("builds a continuous column-line support beam for intermediate joists", () => {
@@ -264,6 +264,6 @@ describe("Lawn colonnade ceiling joists", () => {
     const scan = scanLawnColonnadeOpeningRhythm(world, createTerrainSampler(world.terrain));
     expect(scan.doorCount).toBe(52);
     expect(scan.shutteredWindowCount).toBe(0);
-    expect(scan.correctedTargetDoorTriangles).toBe(728);
+    expect(scan.correctedTargetDoorTriangles).toBe(1560);
   });
 });
