@@ -1,5 +1,5 @@
 import type { WorldBuilding } from "@/types/world";
-import { BRICK, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
+import { BRICK, BRICK_DARK, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
 import { createSink, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
@@ -18,7 +18,19 @@ import type { FrontageIndex } from "./frontage";
 import { resolveBuildingHeight } from "./massing";
 import { foundationColorForMaterial, pushTerrainConformingFoundation } from "./foundation";
 import { measureTerrainPad, type TerrainSampler } from "./terrain-sampler";
-import { architectureBuildingWithLawnRangeEvidence, lawnRangeMassingEvidenceFor } from "./lawn-range-evidence";
+import {
+  architectureBuildingWithLawnRangeEvidence,
+  LAWN_RANGE_CHIMNEY_CAP_ACROSS_RANGE_METERS,
+  LAWN_RANGE_CHIMNEY_CAP_ALONG_RANGE_METERS,
+  LAWN_RANGE_CHIMNEY_CAP_HEIGHT_METERS,
+  LAWN_RANGE_CHIMNEY_CAP_TOP_ABOVE_ROOF_UPPER_METERS,
+  LAWN_RANGE_CHIMNEY_SHAFT_ACROSS_RANGE_METERS,
+  LAWN_RANGE_CHIMNEY_SHAFT_ALONG_RANGE_METERS,
+  LAWN_RANGE_CHIMNEY_SHAFT_EMBED_BELOW_PLATE_METERS,
+  lawnRangeChimneyPlacementsForRing,
+  lawnRangeMassingEvidenceFor,
+} from "./lawn-range-evidence";
+import { pushOrientedBox } from "./landmarks/classical";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
 import { applyEngineeringWayFacadeOwnership, engineeringWayOwnershipSpecFor, pushEngineeringWayOwnedDetails } from "./engineering-way-facade-ownership";
 import { isMaePartUnionNestedPart, maeNestedPartUpperShellBottomLocalY } from "./mae-part-union";
@@ -126,6 +138,67 @@ function appendSinkTrianglesAboveY(target: GeometrySink, source: GeometrySink, m
     target.normals.push(...source.normals.slice(offset, offset + 9));
     target.colors.push(...source.colors.slice(offset, offset + 9));
     target.triangleCount += 1;
+  }
+}
+
+/** Emit the exact HABS connector chimney census into the owning building's
+ * existing solid sink. Positions are footprint/axis-derived; only the vertical
+ * roof-contact relationship is measured from the just-emitted roof triangles so
+ * the shafts move with the same roof construction semantics as the connector
+ * itself. The two oriented boxes cost 18 triangles per chimney and add no mesh,
+ * material, texture, program, or draw-call ownership. */
+function pushLawnRangeChimneys(
+  solid: GeometrySink,
+  buildingId: string,
+  ring: readonly (readonly number[])[],
+  wallPlateY: number,
+  roofGeometryStartTriangle: number,
+): void {
+  const placements = lawnRangeChimneyPlacementsForRing(buildingId, ring as readonly [number, number][]);
+  if (placements.length === 0) return;
+  const roofTriangles = solid.triangleCount - roofGeometryStartTriangle;
+  if (roofTriangles <= 0) throw new Error(`Lawn connector ${buildingId} chimney census requires emitted roof geometry`);
+  let roofUpperY = -Infinity;
+  for (let triangle = roofGeometryStartTriangle; triangle < solid.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    roofUpperY = Math.max(
+      roofUpperY,
+      solid.positions[offset + 1] ?? -Infinity,
+      solid.positions[offset + 4] ?? -Infinity,
+      solid.positions[offset + 7] ?? -Infinity,
+    );
+  }
+  if (!Number.isFinite(roofUpperY)) throw new Error(`Lawn connector ${buildingId} chimney census requires a finite roof envelope`);
+  const shaftBottomY = wallPlateY - LAWN_RANGE_CHIMNEY_SHAFT_EMBED_BELOW_PLATE_METERS;
+  const capTopY = roofUpperY + LAWN_RANGE_CHIMNEY_CAP_TOP_ABOVE_ROOF_UPPER_METERS;
+  const capBottomY = capTopY - LAWN_RANGE_CHIMNEY_CAP_HEIGHT_METERS;
+  for (const placement of placements) {
+    pushOrientedBox(
+      solid,
+      placement.x,
+      placement.z,
+      placement.axisDx,
+      placement.axisDz,
+      LAWN_RANGE_CHIMNEY_SHAFT_ALONG_RANGE_METERS,
+      LAWN_RANGE_CHIMNEY_SHAFT_ACROSS_RANGE_METERS,
+      shaftBottomY,
+      capBottomY,
+      BRICK,
+      false,
+    );
+    pushOrientedBox(
+      solid,
+      placement.x,
+      placement.z,
+      placement.axisDx,
+      placement.axisDz,
+      LAWN_RANGE_CHIMNEY_CAP_ALONG_RANGE_METERS,
+      LAWN_RANGE_CHIMNEY_CAP_ACROSS_RANGE_METERS,
+      capBottomY,
+      capTopY,
+      BRICK_DARK,
+      true,
+    );
   }
 }
 
@@ -261,6 +334,7 @@ export function pushBuilding(
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
   const holeCount = holes?.length ?? 0;
+  const roofGeometryStartTriangle = solid.triangleCount;
   const skeletonCandidate = pitched && !building.landmarkId && building.kind !== "landmark" && (simple.length > 4 || holeCount > 0);
   let roofOutcome: BuildingRoofOutcome | undefined;
   let skeletonRoof = false;
@@ -320,6 +394,10 @@ export function pushBuilding(
       pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
     }
     if (roofOutcome) roofOutcome.triangles = solid.triangleCount - roofStart;
+  }
+  if (lawnRangeEvidence) {
+    if (!pitched) throw new Error(`Lawn connector ${building.id} chimney census requires pitched connector roof geometry`);
+    pushLawnRangeChimneys(solid, building.id, ring, h, roofGeometryStartTriangle);
   }
   if (roofOutcome && onRoofOutcome) onRoofOutcome(roofOutcome);
   if (pad.base !== 0) {
