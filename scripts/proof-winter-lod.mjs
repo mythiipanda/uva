@@ -612,7 +612,10 @@ try {
       && result.consoleErrors.length === 0
       && result.pageErrors.length === 0
     )),
-    topology: winterTopology,
+    checkoutTopologyNotBuildEvidence: {
+      value: winterTopology,
+      warning: "computed from the proof-script checkout source imports, not necessarily from the served baseline/candidate bundle; use root-parameterized deterministic metrics for build topology evidence",
+    },
     distanceTiers: {
       atomicCellSizeMeters: WINTER_LOD_CELL_SIZE_METERS,
       nearMeters: WINTER_LOD_NEAR_DISTANCE_METERS,

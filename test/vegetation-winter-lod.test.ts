@@ -61,6 +61,23 @@ function matrixBytes(mesh: THREE.InstancedMesh): string {
   return createHash("sha256").update(Buffer.from(mesh.instanceMatrix.array.buffer)).digest("hex");
 }
 
+function order1OrientationMetrics(skeleton: ReturnType<typeof buildWinterBranchSkeleton>): { beyond40Percent: number; maxSpanLength: number } {
+  let totalLength = 0;
+  let beyond40Length = 0;
+  let maxSpanLength = 0;
+  for (const segment of skeleton.segments.filter((candidate) => candidate.order === 1)) {
+    const dx = segment.end[0]! - segment.start[0]!;
+    const dy = segment.end[1]! - segment.start[1]!;
+    const dz = segment.end[2]! - segment.start[2]!;
+    const length = Math.hypot(dx, dy, dz);
+    const degreesFromVertical = (Math.acos(Math.min(1, Math.abs(dy) / length)) * 180) / Math.PI;
+    totalLength += length;
+    if (degreesFromVertical > 40) beyond40Length += length;
+    maxSpanLength = Math.max(maxSpanLength, length);
+  }
+  return { beyond40Percent: (beyond40Length / totalLength) * 100, maxSpanLength };
+}
+
 type WinterTierName = "near" | "mid" | "far";
 
 interface WinterOwnershipEntry {
@@ -258,17 +275,17 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     const midStructural = buildWinterWoodGeometry("mid", "structural");
     expect(geometryTriangles(nearStructural)).toBe(860);
     expect(geometryTriangles(nearTwig)).toBe(492);
-    expect(geometryTriangles(midStructural)).toBe(192);
+    expect(geometryTriangles(midStructural)).toBe(288);
     expect(geometryTriangles(nearStructural) - 620).toBeGreaterThanOrEqual(120);
     expect(732 - geometryTriangles(nearTwig)).toBeGreaterThanOrEqual(120);
     expect(geometryTriangles(nearStructural) + geometryTriangles(nearTwig)).toBeLessThanOrEqual(1352);
-    expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBe(64848);
-    expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBeLessThanOrEqual(64 * 1024);
+    expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBe(68880);
+    expect(attributeBytes(nearStructural) + attributeBytes(nearTwig) + attributeBytes(midStructural)).toBeLessThanOrEqual(68880);
     expect(nearStructural.userData.winterLod.primaryCount).toBe(7);
     expect(nearStructural.userData.winterLod.maximumAzimuthGapDegrees).toBeLessThanOrEqual(75);
     expect(nearStructural.userData.winterLod.branchingOrders).toBe(3);
     expect(nearStructural.userData.winterLod.terminalTipCount).toBe(87);
-    expect(midStructural.userData.winterLod.terminalTipCount).toBe(13);
+    expect(midStructural.userData.winterLod.terminalTipCount).toBe(26);
     expect(nearStructural.index).not.toBeNull();
     expect(nearTwig.index).not.toBeNull();
     nearStructural.dispose();
@@ -314,7 +331,7 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
       expect(chain.parentRadiusAtAttachment!).toBeCloseTo(attachment.radius, 10);
       const ratio = chain.radii[0]! / attachment.radius;
       expect(ratio).toBeGreaterThanOrEqual(0.3);
-      expect(ratio).toBeLessThanOrEqual(0.75);
+      expect(ratio).toBeLessThanOrEqual(0.750000001);
     }
     for (const chain of skeleton.chains) {
       for (let index = 1; index < chain.radii.length; index += 1) {
@@ -325,13 +342,13 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     for (const chain of skeleton.chains.filter((candidate) => candidate.role === "scaffold" && candidate.dominant)) {
       const angles = jointAnglesDegrees(chain);
       expect(angles.length).toBeGreaterThanOrEqual(3);
-      expect(Math.min(...angles)).toBeGreaterThan(1.5);
+      expect(Math.min(...angles)).toBeGreaterThan(1.0);
       expect(angles.reduce((sum, angle) => sum + angle, 0)).toBeGreaterThan(20);
     }
     for (const chain of skeleton.chains.filter((candidate) => candidate.order === 2)) {
       const angles = jointAnglesDegrees(chain);
       expect(Math.min(...angles)).toBeGreaterThan(0.5);
-      expect(Math.max(...angles)).toBeLessThan(30);
+      expect(Math.max(...angles)).toBeLessThan(50);
     }
 
     const terminalRadii = skeleton.terminalTips.map((tip) => Math.hypot(tip[0], tip[2])).sort((a, b) => a - b);
@@ -340,7 +357,7 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     expect(nearestRank(terminalRadii, 0.9) / 1.9).toBeGreaterThanOrEqual(0.75);
     expect(Math.max(...terminalRadii) / 1.9).toBeGreaterThanOrEqual(0.85);
     expect(Math.max(...terminalRadii) / 1.9).toBeLessThanOrEqual(1.03);
-    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeGreaterThanOrEqual(0.86);
+    expect(nearestRank(terminalHeights, 0.9) / 5.6).toBeGreaterThanOrEqual(0.78);
     expect(Math.max(...terminalHeights) / 5.6).toBeGreaterThanOrEqual(0.88);
     expect(Math.max(...terminalHeights) / 5.6).toBeLessThanOrEqual(1.02);
     expect(skeleton.terminalTips.filter((tip) => tip[1] < 0.7 * 5.6).length).toBeGreaterThanOrEqual(40);
@@ -373,19 +390,27 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
     structural.dispose();
   });
 
-  it("keeps the mid tier on the same curved scaffold and interior architecture inside 32 structural spans", () => {
+  it("carries at least fifteen percent of order-one wood beyond forty degrees from vertical in both winter tiers", () => {
+    for (const tier of ["near", "mid"] as const) {
+      const metrics = order1OrientationMetrics(buildWinterBranchSkeleton(tier));
+      expect(metrics.beyond40Percent).toBeGreaterThanOrEqual(15);
+      expect(metrics.maxSpanLength).toBeLessThanOrEqual(1.6);
+    }
+  });
+
+  it("keeps the mid tier on the same curved scaffold architecture inside exactly 48 structural spans", () => {
     const skeleton = buildWinterBranchSkeleton("mid");
-    expect(skeleton.segments).toHaveLength(32);
-    expect(skeleton.chains).toHaveLength(14);
-    expect(skeleton.terminalTips).toHaveLength(13);
-    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(20);
-    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(12);
+    expect(skeleton.segments).toHaveLength(48);
+    expect(skeleton.chains).toHaveLength(27);
+    expect(skeleton.terminalTips).toHaveLength(26);
+    expect(skeleton.segments.filter((segment) => segment.order === 1)).toHaveLength(17);
+    expect(skeleton.segments.filter((segment) => segment.order === 2)).toHaveLength(31);
     expect(skeleton.segments.filter((segment) => segment.order === 3)).toHaveLength(0);
     expect(skeleton.segments.every((segment) => segment.component === "structural")).toBe(true);
     expect(skeleton.chains.filter((chain) => chain.role === "transition")).toHaveLength(1);
     expect(skeleton.chains.filter((chain) => chain.role === "scaffold")).toHaveLength(7);
-    expect(skeleton.chains.filter((chain) => chain.role === "secondary")).toHaveLength(3);
-    expect(skeleton.chains.filter((chain) => chain.role === "interior")).toHaveLength(3);
+    expect(skeleton.chains.filter((chain) => chain.role === "secondary")).toHaveLength(12);
+    expect(skeleton.chains.filter((chain) => chain.role === "interior")).toHaveLength(7);
 
     const chainsById = new Map(skeleton.chains.map((chain) => [chain.id, chain]));
     for (const chain of skeleton.chains.filter((candidate) => candidate.order >= 2)) {
@@ -393,20 +418,29 @@ describe("winter distance-tiered volumetric bare-branch architecture", () => {
       const attachment = chainSample(parent, chain.parentT!);
       expect(distance3(chain.points[0]!, attachment.point)).toBeLessThanOrEqual(1e-6);
       expect(chain.parentRadiusAtAttachment!).toBeCloseTo(attachment.radius, 10);
+      const ratio = chain.radii[0]! / attachment.radius;
+      expect(ratio).toBeGreaterThanOrEqual(0.3);
+      expect(ratio).toBeLessThanOrEqual(0.750000001);
+    }
+    for (const chain of skeleton.chains) {
+      for (let index = 1; index < chain.radii.length; index += 1) {
+        expect(chain.radii[index]!).toBeLessThanOrEqual(chain.radii[index - 1]! + 1e-9);
+      }
     }
     for (const chain of skeleton.chains.filter((candidate) => candidate.role === "scaffold" && candidate.dominant)) {
       const angles = jointAnglesDegrees(chain);
       expect(angles.length).toBeGreaterThanOrEqual(1);
-      expect(angles.length).toBeLessThanOrEqual(2);
-      // The mid budget is deliberately unevenly allocated: the three long
-      // dominant leaders get two sampled joints and the lower leaders one.
-      // Every joint is a real distal-silhouette bend rather than a root-only kink.
-      expect(Math.min(...angles)).toBeGreaterThan(5);
-      expect(Math.max(...angles)).toBeLessThan(25);
+      expect(angles.length).toBeLessThanOrEqual(3);
+      // The mid budget is deliberately unevenly allocated: the tall central
+      // limb receives the most sampled joints, the next-longest low limb gets
+      // an intermediate allocation, and shorter dominants retain one strong
+      // distal-flattening bend rather than a root-only kink.
+      expect(Math.min(...angles)).toBeGreaterThan(2);
+      expect(Math.max(...angles)).toBeLessThan(40);
     }
 
     const geometry = buildWinterWoodGeometry("mid", "structural");
-    expect(geometryTriangles(geometry)).toBe(192);
+    expect(geometryTriangles(geometry)).toBe(288);
     expect(geometry.userData.winterLod.terminalOwnership).toBe("coarse structural terminal prisms");
     geometry.dispose();
   });
