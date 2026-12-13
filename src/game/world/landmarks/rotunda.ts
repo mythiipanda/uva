@@ -12,7 +12,7 @@ import {
   TRIM_WHITE,
 } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { buildGeometry, colorRGB, createSink, pushQuad, pushTri } from "../../render/merge";
+import { buildGeometry, colorRGB, createSink, pushQuad, pushQuadHex, pushTri } from "../../render/merge";
 import { axisYaw, lawnAxis } from "../lawn";
 import { buildLawnSection, ROTUNDA_STAIR, ROTUNDA_WINGS } from "../lawn-section";
 import {
@@ -85,6 +85,24 @@ export const ROTUNDA_SOUTH_PORTICO_MODEL = {
   returnColumnZOffset: -1.55,
   frontColumnRadius: 0.43,
   returnColumnRadius: 0.4,
+} as const;
+
+export const ROTUNDA_PORTICO_ORDER_MODEL = {
+  source: "HABS VA-193-A south elevation raster reading; restrained walking-scale cadence, not joinery-level reconstruction",
+  horizontalBlockCount: 36,
+  horizontalCourseWidthMeters: 15,
+  horizontalBlockWidthMeters: 0.18,
+  horizontalBlockHeightMeters: 0.28,
+  horizontalBlockProjectionMeters: 0.082,
+  rakingBlocksPerSlope: 18,
+  rakingBlockLengthMeters: 0.28,
+  rakingBlockHeightMeters: 0.17,
+  rakingBlockInsetMeters: 0.19,
+  doorLeaves: 2,
+  doorPanelRowsPerLeaf: 4,
+  doorPanelFieldCount: 8,
+  doorPanelProjectionMeters: 0.032,
+  inference: "Counts are bounded raster-reading cadence targets. Blocks and door panels are shallow open-face construction cues; no dentil carving, modillions, hardware, hinges, wood grain, or joinery-level profiles are claimed.",
 } as const;
 
 export const ROTUNDA_CLOSE_RANGE_DETAIL_MODEL = {
@@ -503,6 +521,289 @@ function pushRotundaSashGrid(
   }
 }
 
+/** Dense south horizontal cornice-block course. The blocks are deliberately
+ * open-face construction, and the warm shadow backing is occlusion-aware:
+ * only the exposed gaps and half-width end gaps emit plates. No backing area
+ * continues underneath an opaque block, while side, underside, and back cap
+ * faces remain omitted because they would multiply cost without changing the
+ * measured silhouette. */
+function pushSouthCorniceBlockCourse(
+  sink: ReturnType<typeof createSink>,
+  entablatureFaceZ: number,
+  y0: number,
+  y1: number,
+): void {
+  const model = ROTUNDA_PORTICO_ORDER_MODEL;
+  const halfWidth = model.horizontalCourseWidthMeters / 2;
+  const spacing = model.horizontalCourseWidthMeters / model.horizontalBlockCount;
+  const backingZ = entablatureFaceZ + 0.015;
+  const frontZ = backingZ + model.horizontalBlockProjectionMeters;
+  const blockHalfWidth = model.horizontalBlockWidthMeters / 2;
+  const blockCenter = (index: number) => -halfWidth + spacing * (index + 0.5);
+  const gapRanges: Array<[number, number]> = [
+    [-halfWidth, blockCenter(0) - blockHalfWidth],
+  ];
+  for (let i = 0; i < model.horizontalBlockCount - 1; i += 1) {
+    gapRanges.push([
+      blockCenter(i) + blockHalfWidth,
+      blockCenter(i + 1) - blockHalfWidth,
+    ]);
+  }
+  gapRanges.push([
+    blockCenter(model.horizontalBlockCount - 1) + blockHalfWidth,
+    halfWidth,
+  ]);
+  for (const [x0, x1] of gapRanges) {
+    pushQuadHex(
+      sink,
+      [x0, y0, backingZ],
+      [x1, y0, backingZ],
+      [x1, y1, backingZ],
+      [x0, y1, backingZ],
+      [0, 0, 1],
+      SOFFIT_SHADOW,
+      0.9,
+    );
+  }
+  for (let i = 0; i < model.horizontalBlockCount; i += 1) {
+    const cx = -halfWidth + spacing * (i + 0.5);
+    const x0 = cx - model.horizontalBlockWidthMeters / 2;
+    const x1 = cx + model.horizontalBlockWidthMeters / 2;
+    pushQuadHex(
+      sink,
+      [x0, y0, frontZ],
+      [x1, y0, frontZ],
+      [x1, y1, frontZ],
+      [x0, y1, frontZ],
+      [0, 0, 1],
+      COLUMN_WHITE,
+      0.99,
+    );
+  }
+}
+
+function pushSlopeAlignedVerticalRect(
+  sink: ReturnType<typeof createSink>,
+  cx: number,
+  cy: number,
+  z: number,
+  tangentX: number,
+  tangentY: number,
+  inwardX: number,
+  inwardY: number,
+  length: number,
+  width: number,
+  hex: number,
+  tint: number,
+): void {
+  const ht = length / 2;
+  const hw = width / 2;
+  const corner = (tm: number, wm: number): [number, number, number] => [
+    cx + tangentX * ht * tm + inwardX * hw * wm,
+    cy + tangentY * ht * tm + inwardY * hw * wm,
+    z,
+  ];
+  pushQuadHex(
+    sink,
+    corner(-1, -1),
+    corner(1, -1),
+    corner(1, 1),
+    corner(-1, 1),
+    [0, 0, 1],
+    hex,
+    tint,
+  );
+}
+
+/** Raking-cornice block cadence inset just inside the pediment slope. Each
+ * block is a slope-aligned vertical relief plate rather than a closed box. The
+ * shadow backing is occlusion-aware rather than continuous underneath them:
+ * seventeen central plates occupy only the gaps between the eighteen blocks,
+ * while two narrow crosswise margin strips run beside the narrower blocks.
+ * The backing remains recessed 12 mm behind the block fronts without coplanar
+ * duplicate cards or hidden fill. */
+function pushRakingCorniceBlocks(
+  sink: ReturnType<typeof createSink>,
+  width: number,
+  baseY: number,
+  apexY: number,
+  z: number,
+): void {
+  const model = ROTUNDA_PORTICO_ORDER_MODEL;
+  const halfWidth = width / 2;
+  const rise = apexY - baseY;
+  const slopeLength = Math.hypot(halfWidth, rise);
+  const backingZ = z - 0.012;
+  for (const sign of [-1, 1]) {
+    const tangentX = (-sign * halfWidth) / slopeLength;
+    const tangentY = rise / slopeLength;
+    const inwardX = (-sign * rise) / slopeLength;
+    const inwardY = -halfWidth / slopeLength;
+    const centerAtS = (s: number, crosswiseOffset = 0): [number, number] => {
+      const t = s / slopeLength;
+      const edgeX = sign * halfWidth * (1 - t);
+      const edgeY = baseY + rise * t;
+      return [
+        edgeX + inwardX * (model.rakingBlockInsetMeters + crosswiseOffset),
+        edgeY + inwardY * (model.rakingBlockInsetMeters + crosswiseOffset) + 0.1,
+      ];
+    };
+    const spacingS = slopeLength / model.rakingBlocksPerSlope;
+    const interiorGapLength = spacingS - model.rakingBlockLengthMeters;
+    const emitBackingPlate = (centerS: number, length: number, plateWidth: number, crosswiseOffset = 0): void => {
+      const [cx, cy] = centerAtS(centerS, crosswiseOffset);
+      pushSlopeAlignedVerticalRect(
+        sink,
+        cx,
+        cy,
+        backingZ,
+        tangentX,
+        tangentY,
+        inwardX,
+        inwardY,
+        length,
+        plateWidth,
+        SOFFIT_SHADOW,
+        0.82,
+      );
+    };
+    for (let i = 0; i < model.rakingBlocksPerSlope - 1; i += 1) {
+      emitBackingPlate((i + 1) * spacingS, interiorGapLength, model.rakingBlockHeightMeters);
+    }
+    // The prior continuous bed extended 40 mm beyond each side of the narrower
+    // block plates. Preserve those visible margins as continuous side strips
+    // while removing exactly the hidden central bed underneath the blocks.
+    const marginWidth = 0.04;
+    const marginOffset = model.rakingBlockHeightMeters / 2 + marginWidth / 2;
+    for (const crosswiseSign of [-1, 1]) {
+      emitBackingPlate(slopeLength / 2, slopeLength * 0.94, marginWidth, crosswiseSign * marginOffset);
+    }
+    for (let i = 0; i < model.rakingBlocksPerSlope; i += 1) {
+      const t = (i + 0.5) / model.rakingBlocksPerSlope;
+      const edgeX = sign * halfWidth * (1 - t);
+      const edgeY = baseY + rise * t;
+      pushSlopeAlignedVerticalRect(
+        sink,
+        edgeX + inwardX * model.rakingBlockInsetMeters,
+        edgeY + inwardY * model.rakingBlockInsetMeters + 0.1,
+        z,
+        tangentX,
+        tangentY,
+        inwardX,
+        inwardY,
+        model.rakingBlockLengthMeters,
+        model.rakingBlockHeightMeters,
+        COLUMN_WHITE,
+        0.98,
+      );
+    }
+  }
+}
+
+/** One shallow raised door-panel field. The front plane is physically proud
+ * of the leaf and is connected by four narrow edge faces, so the panel is real
+ * relief rather than a coplanar color card; the back face is omitted because it
+ * can never be visible inside the closed leaf construction. */
+function pushDoorPanelField(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  h0: number,
+  h1: number,
+  y0: number,
+  y1: number,
+  leafOffset: number,
+  projection: number,
+): void {
+  const frontOffset = leafOffset + projection;
+  pushOpeningPlanePanel(sink, frame, h0, h1, y0, y1, frontOffset, BRONZE, 1.22);
+  const edgeTint = 0.52;
+  pushQuadHex(
+    sink,
+    planePoint(frame, h0, y0, leafOffset),
+    planePoint(frame, h0, y0, frontOffset),
+    planePoint(frame, h0, y1, frontOffset),
+    planePoint(frame, h0, y1, leafOffset),
+    [-frame.ux, 0, -frame.uz],
+    BRONZE,
+    edgeTint,
+  );
+  pushQuadHex(
+    sink,
+    planePoint(frame, h1, y0, leafOffset),
+    planePoint(frame, h1, y0, frontOffset),
+    planePoint(frame, h1, y1, frontOffset),
+    planePoint(frame, h1, y1, leafOffset),
+    [frame.ux, 0, frame.uz],
+    BRONZE,
+    edgeTint,
+  );
+  pushQuadHex(
+    sink,
+    planePoint(frame, h0, y0, leafOffset),
+    planePoint(frame, h1, y0, leafOffset),
+    planePoint(frame, h1, y0, frontOffset),
+    planePoint(frame, h0, y0, frontOffset),
+    [0, -1, 0],
+    BRONZE,
+    edgeTint,
+  );
+  pushQuadHex(
+    sink,
+    planePoint(frame, h0, y1, leafOffset),
+    planePoint(frame, h1, y1, leafOffset),
+    planePoint(frame, h1, y1, frontOffset),
+    planePoint(frame, h0, y1, frontOffset),
+    [0, 1, 0],
+    BRONZE,
+    edgeTint,
+  );
+}
+
+/** Four vertically stacked raised panel fields in one door leaf, separated by
+ * restrained stiles and rails. The grid uses adjacent non-overlapping planar
+ * strips rather than a continuous flat leaf decal underneath the panels. */
+function pushPaneledDoorLeaf(
+  sink: ReturnType<typeof createSink>,
+  frame: VerticalPlaneFrame,
+  h0: number,
+  h1: number,
+  y0: number,
+  y1: number,
+  leafOffset: number,
+): void {
+  const rows = ROTUNDA_PORTICO_ORDER_MODEL.doorPanelRowsPerLeaf;
+  const stileWidth = 0.22;
+  const bottomRail = 0.18;
+  const topRail = 0.18;
+  const middleRail = 0.11;
+  const height = y1 - y0;
+  const panelHeight = (height - bottomRail - topRail - middleRail * (rows - 1)) / rows;
+  const innerH0 = h0 + stileWidth;
+  const innerH1 = h1 - stileWidth;
+  pushOpeningPlanePanel(sink, frame, h0, innerH0, y0, y1, leafOffset, BRONZE, 0.84);
+  pushOpeningPlanePanel(sink, frame, innerH1, h1, y0, y1, leafOffset, BRONZE, 0.84);
+  pushOpeningPlanePanel(sink, frame, innerH0, innerH1, y0, y0 + bottomRail, leafOffset, BRONZE, 0.82);
+  pushOpeningPlanePanel(sink, frame, innerH0, innerH1, y1 - topRail, y1, leafOffset, BRONZE, 0.82);
+  let panelY0 = y0 + bottomRail;
+  for (let row = 0; row < rows; row += 1) {
+    const panelY1 = panelY0 + panelHeight;
+    pushDoorPanelField(
+      sink,
+      frame,
+      innerH0,
+      innerH1,
+      panelY0,
+      panelY1,
+      leafOffset,
+      ROTUNDA_PORTICO_ORDER_MODEL.doorPanelProjectionMeters,
+    );
+    if (row < rows - 1) {
+      pushOpeningPlanePanel(sink, frame, innerH0, innerH1, panelY1, panelY1 + middleRail, leafOffset, BRONZE, 0.82);
+      panelY0 = panelY1 + middleRail;
+    }
+  }
+}
+
 /** Restrained planar pedimented head used only where the measured HABS south
  * elevation shows triangular caps over the first-floor door and flanking sash
  * windows. The pieces are thin walking-scale construction cues layered proud
@@ -891,7 +1192,7 @@ export function buildRotundaLandmark(
   pushPrism(sink, 0, 0, 10.78, 10.72, drumOrderTopY + 0.48, domeSpringingY - 0.2, 32, BRICK, false, true);
   pushPrism(sink, 0, 0, 10.98, 10.98, domeSpringingY - 0.22, domeSpringingY, 32, TRIM_WHITE, false, true);
   pushPrism(sink, 0, 0, 11.18, 11.18, domeSpringingY - 0.02, domeSpringingY + 0.14, 32, COLUMN_WHITE, false, true);
-  pushShallowRotundaDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 40, 11, COLUMN_WHITE);
+  pushShallowRotundaDome(sink, 0, 0, proportions.dome.radius, domeSpringingY, domeCrownY - domeSpringingY, 34, 11, COLUMN_WHITE);
 
   const capBaseY = domeCrownY - 0.04;
   // HABS elevation and photographs show a low, dark, faceted crown skylight
@@ -971,16 +1272,16 @@ export function buildRotundaLandmark(
   pushBox(sink, 0, porticoZ - 0.02, 17.0, 6.05, entablatureBaseY, entablatureBaseY + 0.52, COLUMN_WHITE);
   pushBox(sink, 0, porticoZ + 0.01, 17.18, 6.2, entablatureBaseY + 0.5, entablatureBaseY + 1.46, TRIM_WHITE);
   pushBox(sink, 0, porticoZ + 0.04, 17.35, 6.35, entablatureBaseY + 1.42, entablatureTopY, COLUMN_WHITE);
-  pushBox(sink, 0, porticoZ + 3.223, 15.0, 0.018, entablatureBaseY + 1.13, entablatureBaseY + 1.43, SOFFIT_SHADOW);
-  for (let i = 0; i < 27; i += 1) {
-    pushBox(sink, -7.28 + i * 0.56, porticoZ + 3.272, 0.24, 0.11, entablatureBaseY + 1.14, entablatureBaseY + 1.42, COLUMN_WHITE);
-  }
+  const southEntablatureFaceZ = porticoZ + 0.04 + 6.35 / 2;
+  pushSouthCorniceBlockCourse(sink, southEntablatureFaceZ, entablatureBaseY + 1.14, entablatureBaseY + 1.42);
   pushRecessedPediment(sink, 0, porticoZ + 0.03, 16.7, 5.8, entablatureTopY, proportions.portico.pedimentApexY, COLUMN_WHITE, {
     rakingCornice: 0.18,
     recessDepth: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.tympanumRecessDepthMeters,
     reveal: 0.36,
     tympanumHex: TRIM_WHITE,
   });
+  const southPedimentFrontZ = porticoZ + 0.03 + 5.8 / 2;
+  pushRakingCorniceBlocks(sink, 16.7, entablatureTopY, proportions.portico.pedimentApexY, southPedimentFrontZ + 0.035);
 
   // Clock and hands sit proud of the pediment face; this tiny high-contrast
   // circle is one of the Rotunda's strongest walking-scale cues.
@@ -1019,9 +1320,9 @@ export function buildRotundaLandmark(
   const doorBacking = doorPlanes.glassOffsetMeters - 0.004;
   const doorLeaf = doorPlanes.sashFaceOffsetMeters;
   pushOpeningPlanePanel(sink, frontFrame(0), -doorWidth / 2, doorWidth / 2, doorY0, doorY1, doorBacking, LAMP_DARK, 0.82);
-  pushOpeningPlanePanel(sink, frontFrame(0), -doorWidth / 2 + 0.04, -0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf, BRONZE, 0.92);
-  pushOpeningPlanePanel(sink, frontFrame(0), 0.035, doorWidth / 2 - 0.04, doorY0 + 0.04, doorY1 - 0.04, doorLeaf, BRONZE, 1.0);
-  pushOpeningPlanePanel(sink, frontFrame(0), -0.035, 0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf + 0.012, TRIM_WHITE, 0.96);
+  pushPaneledDoorLeaf(sink, frontFrame(0), -doorWidth / 2 + 0.04, -0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf);
+  pushPaneledDoorLeaf(sink, frontFrame(0), 0.035, doorWidth / 2 - 0.04, doorY0 + 0.04, doorY1 - 0.04, doorLeaf);
+  pushOpeningPlanePanel(sink, frontFrame(0), -0.035, 0.035, doorY0 + 0.04, doorY1 - 0.04, doorLeaf + 0.012, BRONZE, 1.08);
   pushRectangularApertureRelief(
     sink,
     sink,
@@ -1039,8 +1340,9 @@ export function buildRotundaLandmark(
       physicalLintel: false,
     },
   );
-  // Restrained broad architrave masses remain outside the aperture construction;
-  // no paneled-door or fanlight joinery beyond the simple division is claimed.
+  // Restrained broad architrave masses remain outside the aperture construction.
+  // The door leaves carry only evidence-bounded shallow panel relief; no hardware,
+  // hinges, wood grain, or joinery-level molding profiles are claimed.
   pushBox(sink, -2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 2.28, drumR + 0.17, 0.32, 0.18, terraceY, terraceY + 4.75, TRIM_WHITE);
   pushBox(sink, 0, drumR + 0.18, 4.9, 0.2, terraceY + 4.58, terraceY + 4.92, TRIM_WHITE);
@@ -1105,6 +1407,8 @@ export function buildRotundaLandmark(
     recessedDrumWindowApertures: true,
     recessedLowerArchedOpenings: true,
     recessedPorticoDoorLeaves: true,
+    paneledPorticoDoorLeaves: true,
+    southRakingCorniceBlocks: true,
     drumWindowRevealMeters: ROTUNDA_CLOSE_RANGE_DETAIL_MODEL.drumWindowRevealMeters,
     bronzeStatueMaterial: "existing-dark-bronze-palette",
   };

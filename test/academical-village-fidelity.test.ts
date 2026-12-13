@@ -135,10 +135,10 @@ describe("Academical Village close-range fidelity model", () => {
     expect(meshCount(rotunda)).toBe(1);
     expect(meshCount(lawn)).toBe(1);
     expect(meshCount(pavilions)).toBe(1);
-    // R3ROTUNDA1 adds exactly 139 measured sash/pedimented-head/passage
-    // triangles to the documented 9,930-triangle Rotunda baseline while keeping
-    // the single merged mesh and 10,250-triangle cap unchanged.
-    expect(triangleCount(rotunda)).toBe(10069);
+    // R3PORTICOSHELL1 keeps the measured portico cadence while replacing
+    // hidden continuous backing with disjoint exposed-gap plates funded by the
+    // bounded dome-segment redistribution.
+    expect(triangleCount(rotunda)).toBe(10061);
     // R3OPENINGS1 deletes the unsupported continuous paired door+window
     // lattice and replaces it with 52 evidence-census door-only assemblies.
     // R3COLONNADEJOIST1 then replaces 460 zero-thickness tie triangles with
