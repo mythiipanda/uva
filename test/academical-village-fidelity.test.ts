@@ -76,7 +76,6 @@ function coloredTriangleCount(
 describe("Academical Village close-range fidelity model", () => {
   it("documents measured, derived, and inferred rhythm/depth constraints without claiming carved reconstruction", () => {
     expect(LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters).toBeCloseTo(1.92, 5);
-    expect(LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters).toBeCloseTo(4.15, 5);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.source).toContain("HABS VA,2-CHAR,1B");
     expect(LAWN_COLONNADE_RHYTHM_MODEL.inference).toContain("not a claim");
 
@@ -103,15 +102,18 @@ describe("Academical Village close-range fidelity model", () => {
     expect(PAVILION_FRONT_CONFIGS["pavilion-v"]!.evidence.documented.join(" ")).toContain("modillions");
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.25);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.sashBarWidthMeters).toBeLessThanOrEqual(0.045);
-    expect(LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters).toBeGreaterThanOrEqual(0.24);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeGreaterThanOrEqual(0.09);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.openingRevealDepthMeters).toBeLessThanOrEqual(0.14);
     expect(LAWN_COLONNADE_RHYTHM_MODEL.columnBaseHeightMeters).toBeGreaterThanOrEqual(0.22);
-    expect(LAWN_COLONNADE_OPENING_MODEL.evidence).toContain("pale paneled doors adjacent to tall dark shuttered windows");
-    expect(LAWN_COLONNADE_OPENING_MODEL.inference).toContain("inferred");
+    expect(LAWN_COLONNADE_OPENING_MODEL.evidence).toContain("one full-height six-panel door per student room");
+    expect(LAWN_COLONNADE_OPENING_MODEL.inference).toContain("inference");
     expect(LAWN_COLONNADE_OPENING_MODEL.transomAssemblyCount).toBe(0);
-    expect(LAWN_COLONNADE_OPENING_MODEL.doorCenterOffsetMeters).toBeLessThan(0);
-    expect(LAWN_COLONNADE_OPENING_MODEL.windowCenterOffsetMeters).toBeGreaterThan(0);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorWidthMeters).toBeGreaterThanOrEqual(0.92);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorWidthMeters).toBeLessThanOrEqual(0.96);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorSillYMeters).toBeGreaterThanOrEqual(0.04);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorSillYMeters).toBeLessThanOrEqual(0.08);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorHeadYMeters).toBeGreaterThanOrEqual(2.18);
+    expect(LAWN_COLONNADE_OPENING_MODEL.doorHeadYMeters).toBeLessThanOrEqual(2.28);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.doorRevealDepthMeters).toBeGreaterThanOrEqual(0.075);
     expect(PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitRecessMeters).toBeGreaterThanOrEqual(0.1);
 
@@ -137,33 +139,34 @@ describe("Academical Village close-range fidelity model", () => {
     // triangles to the documented 9,930-triangle Rotunda baseline while keeping
     // the single merged mesh and 10,250-triangle cap unchanged.
     expect(triangleCount(rotunda)).toBe(10069);
-    // Opening depth/readability is funded by deterministic redistribution:
-    // the door's incorrect second vertical cue and one redundant sash vertical/
-    // horizontal cue are removed while louver-shadow courses and zero-cost
-    // beveled reveal planes take their place. The LAWNORDER1 combined baseline
-    // was exactly 24,187 triangles; the redistributed assembly is 180 below
-    // that hard ceiling rather than additive triangle slop.
-    expect(triangleCount(lawn)).toBe(22632);
+    // R3OPENINGS1 deletes the unsupported continuous paired door+window
+    // lattice and replaces it with 52 evidence-census door-only assemblies.
+    // The literal PR144 combined baseline was exactly 24,007 triangles
+    // (22,632 lawn plus 1,375 herringbone); this is a 3,052-triangle
+    // landmark reduction rather than additive triangle slop.
+    expect(triangleCount(lawn)).toBe(19580);
     expect(triangleCount(herringbone)).toBe(1375);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(24007);
-    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24187);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBe(20955);
+    expect(triangleCount(lawn) + triangleCount(herringbone)).toBeLessThanOrEqual(24007);
     expect(triangleCount(pavilions)).toBe(13268);
 
     const openingScan = scanLawnColonnadeOpeningRhythm(world, terrain);
     expect(openingScan).toMatchObject({
-      bayCount: 90,
-      doorCount: 90,
-      shutteredWindowCount: 90,
-      pairedCount: 90,
+      bayCount: 52,
+      doorCount: 52,
+      shutteredWindowCount: 0,
+      pairedCount: 0,
       columnCount: 115,
       unsupportedTransomCount: 0,
       roomMassPunctureCount: 0,
       coplanarDuplicateTrimCount: 0,
+      correctedTargetDoorTriangles: 728,
+      legacyOutsideTargetCount: 0,
     });
-    expect(openingScan.perSide["1"]).toMatchObject({ bays: 45, doors: 45, shutteredWindows: 45, columns: 59 });
-    expect(openingScan.perSide["-1"]).toMatchObject({ bays: 45, doors: 45, shutteredWindows: 45, columns: 56 });
-    expect(openingScan.minDoorWindowGapMeters).toBeCloseTo(0.55, 5);
-    expect(openingScan.minAssemblyGapMeters).toBeCloseTo(0.165, 5);
+    expect(openingScan.perSide["1"]).toMatchObject({ bays: 26, doors: 26, shutteredWindows: 0, columns: 59 });
+    expect(openingScan.perSide["-1"]).toMatchObject({ bays: 26, doors: 26, shutteredWindows: 0, columns: 56 });
+    expect(openingScan.minDoorWindowGapMeters).toBe(0);
+    expect(openingScan.minAssemblyGapMeters).toBeCloseTo(1.95, 5);
     expect(openingScan.doorPanelScan).toEqual({
       centerVerticalStileCueCountPerDoor: 1,
       horizontalRailCueCountPerDoor: 2,
@@ -174,11 +177,8 @@ describe("Academical Village close-range fidelity model", () => {
     expect(openingScan.revealDepthScan).toMatchObject({
       trimProudPlaneOffsetMeters: 0.125,
       revealBackingPlaneOffsetMeters: 0.034,
-      glazingPlaneOffsetMeters: 0.034,
       doorLeafPlaneOffsetMeters: 0.058,
     });
-    expect(openingScan.revealDepthScan.glazingBackingOffsetBeyondPriorMeters).toBeGreaterThanOrEqual(0.02);
-    expect(openingScan.revealDepthScan.glazingToTrimPhysicalSeparationMeters).toBeGreaterThanOrEqual(0.085);
     expect(openingScan.revealDepthScan.doorLeafToTrimPhysicalSeparationMeters).toBeGreaterThanOrEqual(0.06);
     materials.dispose();
   });
@@ -205,8 +205,8 @@ describe("Academical Village close-range fidelity model", () => {
       const radius = Math.hypot(x, z);
       return radius > 12.65 && radius < 13.35 && y > 0.72 && y < 2.15;
     }));
-    const lawnShutters = coloredTriangleCount(lawn, LAWN_COLONNADE_RHYTHM_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.75 && y < 2.55));
-    const lawnDoors = coloredTriangleCount(lawn, LAWN_COLONNADE_OPENING_MODEL.doorHex, (vertices) => vertices.every(([, y]) => y > 0.45 && y < 2.45));
+    const lawnShutters = coloredTriangleCount(lawn, 0x26362f, (vertices) => vertices.every(([, y]) => y > 0.75 && y < 2.55));
+    const lawnDoors = coloredTriangleCount(lawn, LAWN_COLONNADE_OPENING_MODEL.doorHex, (vertices) => vertices.every(([, y]) => y >= 0.0 && y < 2.3));
     const pavilionShutters = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.shutterHex, (vertices) => vertices.every(([, y]) => y > 0.7 && y < 7.2));
     const pavilionPorticoSoffits = coloredTriangleCount(pavilions, PAVILION_CLOSE_RANGE_DETAIL_MODEL.porticoSoffitShadowHex, () => true);
 
@@ -215,18 +215,17 @@ describe("Academical Village close-range fidelity model", () => {
     // fan glazing is asserted separately below.
     expect(recessedRotundaGlass).toBeGreaterThanOrEqual(48);
     expect(soffitShadow).toBeGreaterThanOrEqual(2);
-    // Ninety paired room bays contribute exactly one single-sided glazing
-    // plane (two triangles), two shutter leaves (four triangles), and one door
-    // leaf (two triangles) per bay. The exact glazing count is also the negative
-    // control against resurrecting unsupported door transom glass.
-    expect(colonnadeGlazing).toBe(180);
+    // The HABS-corrected connector census emits no repetitive walk-facing
+    // glazing or shutter pair. Exact zero counts are the negative control
+    // against resurrecting the unsupported continuous paired lattice.
+    expect(colonnadeGlazing).toBe(0);
     // Fifteen collision-aligned risers contribute two single-sided triangles
     // each; the lowest riser touches y=0 and is intentionally outside this
     // positive-height color probe.
     expect(rotundaStairRisers).toBeGreaterThanOrEqual(28);
     expect(rotundaLowerFanlightGlass).toBeGreaterThanOrEqual(40);
-    expect(lawnShutters).toBe(360);
-    expect(lawnDoors).toBe(180);
+    expect(lawnShutters).toBe(0);
+    expect(lawnDoors).toBe(104);
     expect(pavilionShutters).toBeGreaterThanOrEqual(32);
     expect(pavilionPorticoSoffits).toBe(72);
     materials.dispose();

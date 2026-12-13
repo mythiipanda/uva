@@ -5,7 +5,6 @@ import {
   BRICK,
   BRICK_DARK,
   COLUMN_WHITE,
-  GLASS,
   ROOF_SLATE,
   STONE,
   TRIM_WHITE,
@@ -31,6 +30,7 @@ import { appendGeometrySink, pushAcademicalRailLattice, pushSingleSidedVerticalP
 import { emitSerpentineWalls } from "./serpentine-walls";
 import { collectMeasuredStairRuns, type MeasuredStairRun } from "../steps";
 import { createColonnadeContactTexture, LAWN_COLONNADE_CONTACT_MODEL } from "./lawn-colonnade-contact";
+import { LAWN_RANGE_DOOR_EVIDENCE_ENTRIES, LAWN_RANGE_DOOR_TOTAL_CENSUS, lawnRangeDoorMassingPlaneForBuilding, type LawnRangeDoorMassingPlane } from "../lawn-range-evidence";
 
 export { wallIsCentralSerpentine } from "./serpentine-walls";
 
@@ -43,13 +43,14 @@ const BRICK_PAVER_LIGHT = 0xc89b70;
 const HERRINGBONE_MORTAR = 0x695444;
 const HERRINGBONE_BORDER_DARK = 0x967350;
 const HERRINGBONE_BORDER_LIGHT = 0xbe9169;
-const SHUTTER_GREEN = 0x26362f;
 // Direct 2010 walking-scale evidence shows pale paneled student-room door
-// leaves. The exact modern paint schedule is not measured, so this restrained
-// warm off-white is an inference limited to the leaf finish.
-const STUDENT_DOOR_PAINT = 0xd8d2c2;
-const STUDENT_DOOR_PANEL_SHADOW = 0x938c7e;
-const SHUTTER_SHADOW = 0x121d17;
+// leaves. The exact modern paint schedule is not measured, so these high-albedo
+// warm off-white leaf/casing values are an inference limited to the painted
+// joinery; they keep the pale joinery legible inside the covered-walk shade
+// without moving the surface plane or changing global lighting.
+const STUDENT_DOOR_PAINT = 0xf0e9d8;
+const STUDENT_DOOR_CASING_PAINT = 0xf7f2e6;
+const STUDENT_DOOR_PANEL_SHADOW = 0x6b6458;
 const COLONNADE_CEILING_PLASTER = 0xe4ddcf;
 
 export const LAWN_COLONNADE_HERRINGBONE_MODEL = {
@@ -984,55 +985,42 @@ function buildColonnadePavingMesh(world: WorldSnapshot, section: LawnSection, te
 export const LAWN_COLONNADE_RHYTHM_MODEL = {
   source: "OSM covered-footway centerlines w267801594/w267801599 plus HABS VA,2-CHAR,1B measured plan/elevation: student rooms are documented 13 ft wide and the drawn colonnade-center spacing scales to roughly 6.3 ft (1.92 m), about two columns per room bay",
   structuralColumnSpacingMeters: LAWN_COLONNADE_COLUMN_SPACING_METERS,
-  frontageBaySpacingMeters: 4.15,
   orderHeightMeters: 3.02,
   fasciaProjectionMeters: 0.48,
-  sashBarWidthMeters: 0.032,
-  shutterWidthMeters: 0.27,
   openingRevealDepthMeters: 0.091,
   columnBaseHeightMeters: 0.26,
-  shutterHex: SHUTTER_GREEN,
   inference: "Column spacing is a low-poly reading of the repetitive HABS plan rhythm, not a claim of HABS-exact spacing. Generic student-room columns terminate at pavilion fronts rather than duplicating the documented pavilion portico orders. Reveal depths are walking-scale construction derivations rather than surveyed jamb dimensions.",
 } as const;
 
-/** Evidence-backed paired student-room opening composition. HABS evidence
- * fixes the 13 ft room-bay rhythm, while the 2010 East Lawn walking photograph
- * directly shows a pale paneled door adjacent to a tall dark shuttered window
- * in that repetitive bay order. Exact leaf widths, lateral split, paint, and
- * panel/shutter hardware remain inferred low-poly construction rather than
- * surveyed joinery. */
+/** Evidence-backed student-room door composition. The HABS connector
+ * elevations show one full-height pale six-panel door per student room and no
+ * repetitive adjacent walk-facing sash/shutter pair. Exact joinery dimensions
+ * remain bounded low-poly construction inference rather than measured millwork. */
 export const LAWN_COLONNADE_OPENING_MODEL = {
-  evidence: "HABS VA,2-CHAR,1B documents 13 ft student rooms; direct 2010 East Lawn colonnade photograph shows repetitive pale paneled doors adjacent to tall dark shuttered windows",
-  doorCenterOffsetMeters: -0.84,
-  windowCenterOffsetMeters: 0.62,
-  doorWidthMeters: 0.96,
+  evidence: "HABS VA,2-CHAR,1B connector plans/elevations document one full-height six-panel door per student room and no repetitive walk-facing window/shutter pair",
+  doorWidthMeters: 0.94,
   // The leaf sits just inside the inferred clear opening rather than
   // intersecting the beveled reveal returns; the surrounding deep shadow gap
   // is part of the walking-scale recess reading.
-  doorLeafWidthMeters: 0.94,
-  doorSillYMeters: 0.48,
-  doorHeadYMeters: 2.42,
-  windowWidthMeters: 0.86,
-  windowGlazingWidthMeters: 0.78,
-  windowSillYMeters: 0.78,
-  windowHeadYMeters: 2.42,
+  doorLeafWidthMeters: 0.92,
+  doorSillYMeters: 0.06,
+  doorHeadYMeters: 2.24,
   doorHex: STUDENT_DOOR_PAINT,
   trimProudPlaneOffsetMeters: 0.125,
   // Positive offsets project toward the covered walk from the uncut rear-wall
-  // plane. The deep window backing is therefore nearly three times the prior
-  // 12 mm appliqué offset while remaining well behind the proud architrave.
+  // plane while remaining well behind the proud architrave.
   revealBackingPlaneOffsetMeters: 0.034,
-  glazingPlaneOffsetMeters: 0.034,
-  sashPlaneOffsetMeters: 0.042,
-  shutterPlaneOffsetMeters: 0.026,
   doorLeafPlaneOffsetMeters: 0.058,
   doorPanelCenterVerticalStileCueCount: 1,
   doorPanelHorizontalRailCueCount: 2,
   doorPanelRowCount: 3,
   doorPanelColumnCount: 2,
   transomAssemblyCount: 0,
-  construction: "one door and one tall shuttered window per deterministic frontage room bay; beveled architrave/reveal planes, single-sided deep backed glazing, six-panel-type door cues, no unsupported glazed transom, no punched room massing",
-  inference: "Exact opening widths/positions, pale door paint, simplified panel cues, bevel angles, and shutter face proportions are inferred from the walking-scale photograph rather than measured joinery.",
+  targetDoorCount: LAWN_RANGE_DOOR_TOTAL_CENSUS,
+  maxTrianglesPerDoor: 16,
+  trianglesPerDoor: 14,
+  construction: "exactly one door assembly per transcribed student-room center in the eight approved connector ranges; beveled side/head casing, full-height pale six-panel-type leaf, no walk-facing window/shutter/sash geometry, no door sill rectangle, no unsupported glazed transom, no punched room massing",
+  inference: "Exact hinge side, panel molding dimensions, pale paint schedule, and bevel angles are bounded inference; door centers are fixed HABS transcription derivations rather than a continuous cadence.",
 } as const;
 
 interface ColonnadeRun {
@@ -1043,7 +1031,6 @@ interface ColonnadeRun {
   /** Dense paving centerline retained separately so the bounded herringbone
  * replacement ribbon keeps its exact provenance and cost discipline. */
   pavingPath: Vec2[];
-  frontagePath: Vec2[];
   columns: ColonnadeColumnPosition[];
 }
 
@@ -1057,13 +1044,11 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
     if (!line) continue;
     const path = sampleLongitudinalCenterline(line, section.axis, 12, 198, 12);
     const pavingPath = sampleLongitudinalCenterline(line, section.axis, 12, 198, 6);
-    const frontagePath = sampleLongitudinalCenterline(line, section.axis, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters);
-    if (path.length >= 2 && frontagePath.length >= 2) {
+    if (path.length >= 2) {
       runs.push({
         side,
         path,
         pavingPath,
-        frontagePath,
         columns: colonnadeColumnPositions(section, side, 12, 198, LAWN_COLONNADE_RHYTHM_MODEL.structuralColumnSpacingMeters),
       });
     }
@@ -1073,45 +1058,120 @@ function colonnadeRuns(section: LawnSection): ColonnadeRun[] {
 
 interface ColonnadeOpeningPlacement {
   side: 1 | -1;
+  buildingId: string;
+  roomIndex: number;
   bayIndex: number;
   centerT: number;
   centerL: number;
   x: number;
   z: number;
-  doorGapToWindowMeters: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
 }
 
-/** Deterministic room-bay placement twin used by both the mesh emitter and
- * the machine scan. The scan therefore counts the same generated bay lattice
- * that becomes geometry rather than re-deriving an independent cadence. */
-function colonnadeOpeningPlacements(axis: LawnAxis, run: ColonnadeRun): ColonnadeOpeningPlacement[] {
+function colonnadeRearWallPath(axis: LawnAxis, run: ColonnadeRun): Vec2[] {
+  return run.path.map((p) => {
+    const c = axisCoords(axis, p[0], p[1]);
+    return axisPoint(axis, c.t, c.l + run.side * 1.2);
+  });
+}
+
+function colonnadeRearWallLateralAt(axis: LawnAxis, run: ColonnadeRun, t: number): number {
+  const stations = colonnadeRearWallPath(axis, run).map((point) => axisCoords(axis, point[0], point[1]));
+  if (stations.length === 0) return 0;
+  if (t <= stations[0]!.t) return stations[0]!.l;
+  for (let i = 0; i < stations.length - 1; i += 1) {
+    const a = stations[i]!;
+    const b = stations[i + 1]!;
+    if (t <= b.t) {
+      const f = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      return a.l + (b.l - a.l) * f;
+    }
+  }
+  return stations[stations.length - 1]!.l;
+}
+
+function colonnadeRearWallStations(axis: LawnAxis, run: ColonnadeRun): readonly { t: number; l: number }[] {
+  return colonnadeRearWallPath(axis, run).map((point) => axisCoords(axis, point[0], point[1]));
+}
+
+function massingPlaneLateralAt(axis: LawnAxis, plane: LawnRangeDoorMassingPlane, t: number): number {
+  const a = axisCoords(axis, plane.ax, plane.az);
+  const c = axisCoords(axis, plane.cx, plane.cz);
+  const deltaT = c.t - a.t;
+  const f = (t - a.t) / (Math.abs(deltaT) < 1e-6 ? 1e-6 : deltaT);
+  return a.l + (c.l - a.l) * f;
+}
+
+/** Exact conservative backing plane for the surface-mounted no-puncture
+ * omission. Both the generic connector shell and the custom zero-thickness
+ * colonnade rear wall are possible visible occluders. For the full assembly
+ * width, choose the walkward-most of their actual planes (maximum lateral on
+ * the west, minimum on the east) and use that as the backing plane. This is a
+ * derived contact plane, not a uniform visual offset: at least one sampled
+ * occluding surface touches it and every other surface is behind it. */
+function doorAssemblyBackingLateralAt(axis: LawnAxis, run: ColonnadeRun, plane: LawnRangeDoorMassingPlane, centerT: number): number {
+  const assemblyWidth = LAWN_COLONNADE_OPENING_MODEL.doorWidthMeters + 0.22;
+  const halfWidth = assemblyWidth / 2;
+  const samples = new Set([centerT - halfWidth, centerT, centerT + halfWidth]);
+  for (const station of colonnadeRearWallStations(axis, run)) {
+    if (station.t > centerT - halfWidth && station.t < centerT + halfWidth) samples.add(station.t);
+  }
+  const westwardMost = run.side === -1;
+  let backing = westwardMost ? -Infinity : Infinity;
+  for (const sampleT of samples) {
+    for (const lateral of [massingPlaneLateralAt(axis, plane, sampleT), colonnadeRearWallLateralAt(axis, run, sampleT)]) {
+      backing = westwardMost ? Math.max(backing, lateral) : Math.min(backing, lateral);
+    }
+  }
+  return backing;
+}
+
+/** Deterministic census placement twin used by both the mesh emitter and the
+ * machine scan. Positions come only from the eight-ID HABS transcription table:
+ * there is deliberately no continuous modulo frontage lattice and no legacy
+ * paired-window ownership left to hide inside the scan. */
+function colonnadeOpeningPlacements(axis: LawnAxis, run: ColonnadeRun, world: WorldSnapshot): ColonnadeOpeningPlacement[] {
   const placements: ColonnadeOpeningPlacement[] = [];
   let bay = 0;
-  for (let i = 0; i < run.frontagePath.length - 1; i += 1) {
-    const a = run.frontagePath[i]!;
-    const b = run.frontagePath[i + 1]!;
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const count = Math.max(1, Math.round(len / LAWN_COLONNADE_RHYTHM_MODEL.frontageBaySpacingMeters));
-    for (let s = 0; s < count; s += 1) {
-      const f = (s + 0.5) / count;
-      const x0 = a[0] + (b[0] - a[0]) * f;
-      const z0 = a[1] + (b[1] - a[1]) * f;
-      const c = axisCoords(axis, x0, z0);
-      const p = axisPoint(axis, c.t, c.l + run.side * 0.64);
+  for (const evidence of LAWN_RANGE_DOOR_EVIDENCE_ENTRIES) {
+    if (evidence.side !== run.side) continue;
+    const building = world.buildings.find((candidate) => candidate.id === evidence.buildingId);
+    const plane = building ? lawnRangeDoorMassingPlaneForBuilding(building) : undefined;
+    // Partial fixture worlds used by renderer installation tests do not carry
+    // the full eight-building connector census. Production completeness is
+    // asserted against the real world in the census tests; generation itself
+    // must remain total for reduced worlds.
+    if (!plane) continue;
+    evidence.axisPositionsMeters.forEach((t, roomIndex) => {
+      // Register the assembly to the walkward-most exact visible shell/rear-wall
+      // plane across its full casing width. Chainage remains HABS transcription;
+      // this plane is only lateral occlusion registration, never an opening
+      // endpoint/cadence or a uniform visual offset.
+      const centerL = doorAssemblyBackingLateralAt(axis, run, plane, t);
+      const point = axisPoint(axis, t, centerL);
+      const tx = axis.dx;
+      const tz = axis.dz;
+      const nx = -run.side * tz;
+      const nz = run.side * tx;
       bay += 1;
-      const openingModel = LAWN_COLONNADE_OPENING_MODEL;
-      const doorRight = openingModel.doorCenterOffsetMeters + openingModel.doorWidthMeters / 2;
-      const windowLeft = openingModel.windowCenterOffsetMeters - openingModel.windowWidthMeters / 2;
       placements.push({
         side: run.side,
+        buildingId: evidence.buildingId,
+        roomIndex,
         bayIndex: bay,
-        centerT: c.t,
-        centerL: c.l + run.side * 0.64,
-        x: p[0],
-        z: p[1],
-        doorGapToWindowMeters: windowLeft - doorRight,
+        centerT: t,
+        centerL,
+        x: point[0],
+        z: point[1],
+        tx,
+        tz,
+        nx,
+        nz,
       });
-    }
+    });
   }
   return placements;
 }
@@ -1133,8 +1193,8 @@ function appendOpeningRectangles(rectangles: OpeningPlaneRectangle[], centerOffs
   }
   const headWidth = width + trim * 2;
   rectangles.push({ planeOffsetMeters: trimPlane, uMin: centerOffset - headWidth / 2, uMax: centerOffset + headWidth / 2, yMin: y1, yMax: y1 + trim });
-  const sillWidth = width + trim * 1.55;
-  rectangles.push({ planeOffsetMeters: trimPlane, uMin: centerOffset - sillWidth / 2, uMax: centerOffset + sillWidth / 2, yMin: y0 - trim, yMax: y0 });
+  // Door casing deliberately has no stone sill rectangle: HABS leaf bottoms
+  // meet the walk/floor line rather than sitting on a window-like knee sill.
 }
 
 function rectangleOverlapArea(a: OpeningPlaneRectangle, b: OpeningPlaneRectangle): number {
@@ -1145,13 +1205,12 @@ function rectangleOverlapArea(a: OpeningPlaneRectangle, b: OpeningPlaneRectangle
 
 /** Positive-area coplanar overlap scan for the repeated trim family. Detail
  * bars occupy distinct 4 mm-separated planes at crossings, while leaf/glazing
- * and shutter planes are also offset; this scan validates the architrave family
- * whose pieces share the same proud plane. */
+ * plane. This scan validates the architrave family whose pieces share the
+ * same proud plane. */
 function colonnadeCoplanarTrimOverlapCount(): number {
   const model = LAWN_COLONNADE_OPENING_MODEL;
   const rectangles: OpeningPlaneRectangle[] = [];
-  appendOpeningRectangles(rectangles, model.doorCenterOffsetMeters, model.doorWidthMeters, model.doorSillYMeters, model.doorHeadYMeters);
-  appendOpeningRectangles(rectangles, model.windowCenterOffsetMeters, model.windowWidthMeters, model.windowSillYMeters, model.windowHeadYMeters);
+  appendOpeningRectangles(rectangles, 0, model.doorWidthMeters, model.doorSillYMeters, model.doorHeadYMeters);
   let overlaps = 0;
   for (let i = 0; i < rectangles.length; i += 1) {
     for (let j = i + 1; j < rectangles.length; j += 1) {
@@ -1164,12 +1223,17 @@ function colonnadeCoplanarTrimOverlapCount(): number {
   return overlaps;
 }
 
-function pairedAssemblyGapMeters(): number {
-  const model = LAWN_COLONNADE_OPENING_MODEL;
+function minimumDoorAssemblyGapMeters(placements: readonly ColonnadeOpeningPlacement[]): number {
   const trim = 0.11;
-  const doorTrimRight = model.doorCenterOffsetMeters + model.doorWidthMeters / 2 + trim;
-  const leftShutterOuter = model.windowCenterOffsetMeters - (model.windowGlazingWidthMeters / 2 + LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters + 0.045);
-  return leftShutterOuter - doorTrimRight;
+  const assemblyWidth = LAWN_COLONNADE_OPENING_MODEL.doorWidthMeters + trim * 2;
+  let minimum = Infinity;
+  for (const side of [-1, 1] as const) {
+    const sidePlacements = placements.filter((placement) => placement.side === side).sort((a, b) => a.centerT - b.centerT);
+    for (let index = 1; index < sidePlacements.length; index += 1) {
+      minimum = Math.min(minimum, sidePlacements[index]!.centerT - sidePlacements[index - 1]!.centerT - assemblyWidth);
+    }
+  }
+  return Number.isFinite(minimum) ? minimum : 0;
 }
 
 export interface LawnColonnadeOpeningScan {
@@ -1183,6 +1247,10 @@ export interface LawnColonnadeOpeningScan {
   coplanarDuplicateTrimCount: number;
   minDoorWindowGapMeters: number;
   minAssemblyGapMeters: number;
+  correctedTargetDoorTriangles: number;
+  legacyOutsideTargetCount: number;
+  targetBuildingCounts: Record<string, number>;
+  targetPlacements: readonly { buildingId: string; roomIndex: number; centerT: number; centerL: number; x: number; z: number }[];
   doorPanelScan: {
     centerVerticalStileCueCountPerDoor: number;
     horizontalRailCueCountPerDoor: number;
@@ -1193,19 +1261,16 @@ export interface LawnColonnadeOpeningScan {
   revealDepthScan: {
     trimProudPlaneOffsetMeters: number;
     revealBackingPlaneOffsetMeters: number;
-    glazingPlaneOffsetMeters: number;
     doorLeafPlaneOffsetMeters: number;
-    glazingBackingOffsetBeyondPriorMeters: number;
-    glazingToTrimPhysicalSeparationMeters: number;
     doorLeafToTrimPhysicalSeparationMeters: number;
   };
   perSide: Record<string, { bays: number; doors: number; shutteredWindows: number; columns: number }>;
 }
 
-/** Machine-readable scan of the deterministic generated opening lattice. The
- * emitter appends exactly one door assembly and one shuttered-window assembly
- * for every placement returned above; no mass subtraction or transom emitter
- * exists in the paired-opening path. */
+/** Machine-readable scan of the deterministic generated census. The emitter
+ * appends exactly one door assembly for every placement returned above. Target
+ * versus legacy ownership is explicit: this replacement emits no legacy
+ * continuous paired assemblies at all rather than hiding them in one count. */
 function colonnadeDoorPanelScan(): LawnColonnadeOpeningScan["doorPanelScan"] {
   const model = LAWN_COLONNADE_OPENING_MODEL;
   return {
@@ -1222,10 +1287,7 @@ function colonnadeRevealDepthScan(): LawnColonnadeOpeningScan["revealDepthScan"]
   return {
     trimProudPlaneOffsetMeters: model.trimProudPlaneOffsetMeters,
     revealBackingPlaneOffsetMeters: model.revealBackingPlaneOffsetMeters,
-    glazingPlaneOffsetMeters: model.glazingPlaneOffsetMeters,
     doorLeafPlaneOffsetMeters: model.doorLeafPlaneOffsetMeters,
-    glazingBackingOffsetBeyondPriorMeters: model.glazingPlaneOffsetMeters - 0.012,
-    glazingToTrimPhysicalSeparationMeters: model.trimProudPlaneOffsetMeters - model.glazingPlaneOffsetMeters,
     doorLeafToTrimPhysicalSeparationMeters: model.trimProudPlaneOffsetMeters - model.doorLeafPlaneOffsetMeters,
   };
 }
@@ -1243,6 +1305,10 @@ export function scanLawnColonnadeOpeningRhythm(world: WorldSnapshot, terrain?: T
     coplanarDuplicateTrimCount: 0,
     minDoorWindowGapMeters: 0,
     minAssemblyGapMeters: 0,
+    correctedTargetDoorTriangles: 0,
+    legacyOutsideTargetCount: 0,
+    targetBuildingCounts: {},
+    targetPlacements: [],
     doorPanelScan: colonnadeDoorPanelScan(),
     revealDepthScan: colonnadeRevealDepthScan(),
     perSide: {},
@@ -1250,32 +1316,47 @@ export function scanLawnColonnadeOpeningRhythm(world: WorldSnapshot, terrain?: T
   if (!section) return empty;
   const runs = colonnadeRuns(section);
   const perSide: LawnColonnadeOpeningScan["perSide"] = {};
+  const targetBuildingCounts: Record<string, number> = {};
+  const allPlacements: ColonnadeOpeningPlacement[] = [];
   let bayCount = 0;
   let columnCount = 0;
-  let minDoorWindowGapMeters = Infinity;
   for (const run of runs) {
-    const placements = colonnadeOpeningPlacements(section.axis, run);
+    const placements = colonnadeOpeningPlacements(section.axis, run, world);
+    allPlacements.push(...placements);
     bayCount += placements.length;
     columnCount += run.columns.length;
-    for (const placement of placements) minDoorWindowGapMeters = Math.min(minDoorWindowGapMeters, placement.doorGapToWindowMeters);
+    for (const placement of placements) {
+      targetBuildingCounts[placement.buildingId] = (targetBuildingCounts[placement.buildingId] ?? 0) + 1;
+    }
     perSide[String(run.side)] = {
       bays: placements.length,
       doors: placements.length,
-      shutteredWindows: placements.length,
+      shutteredWindows: 0,
       columns: run.columns.length,
     };
   }
   return {
     bayCount,
     doorCount: bayCount,
-    shutteredWindowCount: bayCount,
-    pairedCount: bayCount,
+    shutteredWindowCount: 0,
+    pairedCount: 0,
     columnCount,
     unsupportedTransomCount: bayCount * LAWN_COLONNADE_OPENING_MODEL.transomAssemblyCount,
     roomMassPunctureCount: 0,
     coplanarDuplicateTrimCount: colonnadeCoplanarTrimOverlapCount() * bayCount,
-    minDoorWindowGapMeters: Number.isFinite(minDoorWindowGapMeters) ? minDoorWindowGapMeters : 0,
-    minAssemblyGapMeters: pairedAssemblyGapMeters(),
+    minDoorWindowGapMeters: 0,
+    minAssemblyGapMeters: minimumDoorAssemblyGapMeters(allPlacements),
+    correctedTargetDoorTriangles: bayCount * LAWN_COLONNADE_OPENING_MODEL.trianglesPerDoor,
+    legacyOutsideTargetCount: 0,
+    targetBuildingCounts,
+    targetPlacements: Object.freeze(allPlacements.map((placement) => Object.freeze({
+      buildingId: placement.buildingId,
+      roomIndex: placement.roomIndex,
+      centerT: placement.centerT,
+      centerL: placement.centerL,
+      x: placement.x,
+      z: placement.z,
+    }))),
     doorPanelScan: colonnadeDoorPanelScan(),
     revealDepthScan: colonnadeRevealDepthScan(),
     perSide,
@@ -1413,64 +1494,16 @@ function pushOpeningFrame(
       point(innerU, y1, recessed),
       nx,
       nz,
-      TRIM_WHITE,
+      STUDENT_DOOR_CASING_PAINT,
     );
   }
   const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
   const headWidth = width + trim * 2;
-  // Head and sill remain flat casing planes: folding them inward produced a
+  // The head remains a flat casing plane: folding it inward produced a
   // paper-like wedge rather than masonry joinery. The sloped side jambs carry
-  // the reveal depth while these horizontal pieces preserve the evidenced
-  // crisp architrave/sill silhouette and occlude the jamb endpoints cleanly.
-  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, headWidth, y1, y1 + trim, TRIM_WHITE, faceSign);
-  const sillWidth = width + trim * 1.55;
-  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, sillWidth, y0 - trim, y0, STONE, faceSign);
-}
-
-/** Close-range colonnade sash and shutter cues. Bars are paper-thin planar
- * geometry in the same merged vertex-colored draw; they make the repetitive
- * 4 m room bays legible without texture splitting or invented ornament. */
-function pushColonnadeWindowDetail(
-  sink: GeometrySink,
-  x: number,
-  z: number,
-  tx: number,
-  tz: number,
-  nx: number,
-  nz: number,
-  width: number,
-  y0: number,
-  y1: number,
-): void {
-  const bar = LAWN_COLONNADE_RHYTHM_MODEL.sashBarWidthMeters;
-  const faceSign = verticalPanelNormalSign(tx, tz, nx, nz);
-  const sashOffset = LAWN_COLONNADE_OPENING_MODEL.sashPlaneOffsetMeters;
-  const detailX = x + nx * sashOffset;
-  const detailZ = z + nz * sashOffset;
-  // One center meeting-stile cue keeps the backed glazing legible as a sash
-  // without spending the prior pair of close vertical appliqué strips. The
-  // redistributed triangles instead become horizontal shutter-louver shadows,
-  // which are the dominant dark texture in the walking-scale evidence.
-  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, bar, y0 + 0.04, y1 - 0.04, TRIM_WHITE, faceSign);
-  const railY = y0 + (y1 - y0) * 0.55;
-  // One horizontal meeting rail completes a restrained four-light sash cue.
-  // The second prior appliqué rail is redistributed into the more strongly
-  // evidenced shutter-louver shadow courses.
-  pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, width * 0.88, railY - bar / 2, railY + bar / 2, TRIM_WHITE, faceSign);
-  const shutterW = LAWN_COLONNADE_RHYTHM_MODEL.shutterWidthMeters;
-  const shutterOffset = LAWN_COLONNADE_OPENING_MODEL.shutterPlaneOffsetMeters;
-  for (const side of [-1, 1]) {
-    const sx = x + tx * side * (width / 2 + shutterW / 2 + 0.045) + nx * shutterOffset;
-    const sz = z + tz * side * (width / 2 + shutterW / 2 + 0.045) + nz * shutterOffset;
-    // Full-height dark leaves carry the evidenced shuttered-window type. Two
-    // narrow shadow courses read as louver separation at walking scale without
-    // inventing hardware or paying for dense individual slats.
-    pushSingleSidedVerticalPanel(sink, sx, sz, tx, tz, shutterW, y0 - 0.01, y1 + 0.01, SHUTTER_GREEN, faceSign);
-    for (const fraction of [0.4, 0.68]) {
-      const railY = y0 + (y1 - y0) * fraction;
-      pushSingleSidedVerticalPanel(sink, sx + nx * 0.004, sz + nz * 0.004, tx, tz, shutterW * 0.84, railY - 0.012, railY + 0.012, SHUTTER_SHADOW, faceSign);
-    }
-  }
+  // the reveal depth. There is deliberately no bottom sill rectangle across a
+  // walk-facing door.
+  pushSingleSidedVerticalPanel(sink, x + nx * proud, z + nz * proud, tx, tz, headWidth, y1, y1 + trim, STUDENT_DOOR_CASING_PAINT, faceSign);
 }
 
 function pushColonnadeDoorPanels(
@@ -1493,15 +1526,15 @@ function pushColonnadeDoorPanels(
   // interior horizontal rail cues divide the leaf into two columns and three
   // rows. The prior pair of vertical cues produced a three-column/nine-panel
   // reading contradicted by the walking-scale reference.
-  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.04, 0.72, 2.16, STUDENT_DOOR_PANEL_SHADOW, faceSign);
-  for (const y of [1.18, 1.78]) {
+  pushSingleSidedVerticalPanel(sink, detailX, detailZ, tx, tz, 0.055, 0.18, 2.16, STUDENT_DOOR_PANEL_SHADOW, faceSign);
+  for (const y of [1.02, 1.62]) {
     // Rails are 4 mm proud of the stile cue, avoiding coplanar cross overlap
     // while retaining the restrained paneled-door reading.
-    pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, 0.76, y - 0.02, y + 0.02, STUDENT_DOOR_PANEL_SHADOW, faceSign);
+    pushSingleSidedVerticalPanel(sink, detailX + nx * 0.004, detailZ + nz * 0.004, tx, tz, 0.74, y - 0.026, y + 0.026, STUDENT_DOOR_PANEL_SHADOW, faceSign);
   }
 }
 
-function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun): void {
+function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun, world: WorldSnapshot): void {
   const { side, path } = run;
   const tx = axis.dx;
   const tz = axis.dz;
@@ -1551,10 +1584,7 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
   // order, not a freestanding white screen: the brick wall physically closes
   // the back of the walk while the door/window assemblies below remain visually
   // recessed behind proud architraves; the uncut measured room massing is an explicit omission.
-  const rearWallPath: Vec2[] = path.map((p) => {
-    const c = axisCoords(axis, p[0], p[1]);
-    return axisPoint(axis, c.t, c.l + side * 1.2);
-  });
+  const rearWallPath: Vec2[] = colonnadeRearWallPath(axis, run);
   const normalX = -side * lx;
   const normalZ = -side * lz;
   for (let i = 0; i < rearWallPath.length - 1; i += 1) {
@@ -1583,63 +1613,34 @@ function emitColonnadeRun(sink: GeometrySink, axis: LawnAxis, run: ColonnadeRun)
     pushOrientedBox(sink, endPoint[0], endPoint[1], tx, tz, 0.32, 0.14, 0.08, 2.88, TRIM_WHITE, false);
   }
 
-  // Evidence-backed paired student-room openings. The previous modulo cadence
-  // treated a 13 ft room bay as either a door bay or a window bay; the direct
-  // walking-scale reference instead shows one pale paneled door adjacent to one
-  // tall dark shuttered window in each repetitive room bay. These are surface
-  // assemblies against the continuous measured rear-wall/massing plane: the
-  // lane deliberately does not punch room massing, add a second freestanding
-  // row, or retain unsupported glazed transoms.
+  // Evidence-backed student-room door census. Exactly one surface-mounted
+  // full-height pale door is emitted at each transcribed room center in the
+  // eight approved connector ranges. The continuous measured rear-wall/massing
+  // plane is retained; the lane deliberately does not punch room massing, add
+  // a second freestanding row, or emit any repetitive walk-facing window,
+  // shutter, sash, sill, or transom geometry.
   const openingModel = LAWN_COLONNADE_OPENING_MODEL;
-  const faceSign = verticalPanelNormalSign(tx, tz, normalX, normalZ);
-  for (const placement of colonnadeOpeningPlacements(axis, run)) {
-    const doorX = placement.x + tx * openingModel.doorCenterOffsetMeters;
-    const doorZ = placement.z + tz * openingModel.doorCenterOffsetMeters;
-    pushOpeningFrame(sink, doorX, doorZ, tx, tz, normalX, normalZ, openingModel.doorWidthMeters, openingModel.doorSillYMeters, openingModel.doorHeadYMeters);
+  for (const placement of colonnadeOpeningPlacements(axis, run, world)) {
+    const doorX = placement.x;
+    const doorZ = placement.z;
+    const faceSign = verticalPanelNormalSign(placement.tx, placement.tz, placement.nx, placement.nz);
+    pushOpeningFrame(sink, doorX, doorZ, placement.tx, placement.tz, placement.nx, placement.nz, openingModel.doorWidthMeters, openingModel.doorSillYMeters, openingModel.doorHeadYMeters);
     pushSingleSidedVerticalPanel(
       sink,
-      doorX + normalX * openingModel.doorLeafPlaneOffsetMeters,
-      doorZ + normalZ * openingModel.doorLeafPlaneOffsetMeters,
-      tx,
-      tz,
+      doorX + placement.nx * openingModel.doorLeafPlaneOffsetMeters,
+      doorZ + placement.nz * openingModel.doorLeafPlaneOffsetMeters,
+      placement.tx,
+      placement.tz,
       openingModel.doorLeafWidthMeters,
-      openingModel.doorSillYMeters + 0.02,
+      openingModel.doorSillYMeters,
       openingModel.doorHeadYMeters - 0.04,
       openingModel.doorHex,
       faceSign,
     );
-    pushColonnadeDoorPanels(sink, doorX, doorZ, tx, tz, normalX, normalZ);
+    pushColonnadeDoorPanels(sink, doorX, doorZ, placement.tx, placement.tz, placement.nx, placement.nz);
 
-    const windowX = placement.x + tx * openingModel.windowCenterOffsetMeters;
-    const windowZ = placement.z + tz * openingModel.windowCenterOffsetMeters;
-    pushOpeningFrame(sink, windowX, windowZ, tx, tz, normalX, normalZ, openingModel.windowWidthMeters, openingModel.windowSillYMeters, openingModel.windowHeadYMeters);
-    pushSingleSidedVerticalPanel(
-      sink,
-      windowX + normalX * openingModel.glazingPlaneOffsetMeters,
-      windowZ + normalZ * openingModel.glazingPlaneOffsetMeters,
-      tx,
-      tz,
-      openingModel.windowGlazingWidthMeters,
-      openingModel.windowSillYMeters + 0.04,
-      openingModel.windowHeadYMeters - 0.1,
-      GLASS,
-      faceSign,
-    );
-    pushColonnadeWindowDetail(
-      sink,
-      windowX,
-      windowZ,
-      tx,
-      tz,
-      normalX,
-      normalZ,
-      openingModel.windowGlazingWidthMeters,
-      openingModel.windowSillYMeters + 0.04,
-      openingModel.windowHeadYMeters - 0.1,
-    );
   }
 }
-
 
 function compensateAbsoluteVertices(sink: GeometrySink, start: number, terrain: TerrainSampler | undefined): void {
   if (!terrain) return;
@@ -1808,7 +1809,7 @@ export function buildLawnLandmark(
   }
   if (runs.length > 0) {
     const colonnadeSink = createSink();
-    for (const run of runs) emitColonnadeRun(colonnadeSink, axis, run);
+    for (const run of runs) emitColonnadeRun(colonnadeSink, axis, run, world);
     appendTerrainLockedColonnade(sink, colonnadeSink, axis, runs, terrain);
   }
 
