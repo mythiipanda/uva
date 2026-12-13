@@ -61,9 +61,22 @@ function chromaticColorArrayMatches(colors: readonly number[], offset: number, h
     && Math.abs(ab / sum - blue / targetSum) < 0.0001;
 }
 
+interface EmittedRectangle {
+  centerT: number;
+  centerL: number;
+  widthMeters: number;
+  heightMeters: number;
+  minY: number;
+  maxY: number;
+}
+
 interface EmittedColonnadeGeometry {
   leafQuads: { centerT: number; centerL: number; widthMeters: number; minY: number; maxY: number; triangleCount: number }[];
   panelTriangles: number;
+  joineryTriangles: number;
+  legacyShadowTriangles: number;
+  panelRectangles: EmittedRectangle[];
+  joineryRectangles: EmittedRectangle[];
   casingTrianglesPerLeaf: number[];
   minimumLeafClearanceMeters: number;
   minimumCasingClearanceMeters: number;
@@ -77,9 +90,12 @@ function emittedColonnadeDoorGeometry(): EmittedColonnadeGeometry {
   const result = buildLandmarks(world, materials);
   const lawn = result.group.getObjectByName("landmark-the-lawn");
   if (!lawn) throw new Error("Lawn landmark required");
-  const leafTriangles: { centerT: number; centerL: number; minU: number; maxU: number; minY: number; maxY: number; vertices: { t: number; l: number }[] }[] = [];
-  const panelTriangles: { centerT: number; centerL: number }[] = [];
-  const trimTriangles: { centerT: number; centerL: number; minY: number; maxY: number; vertices: { t: number; l: number }[] }[] = [];
+  type TriangleRow = { centerT: number; centerL: number; minU: number; maxU: number; minY: number; maxY: number; vertices: { t: number; l: number }[] };
+  const leafTriangles: TriangleRow[] = [];
+  const panelTriangles: TriangleRow[] = [];
+  const joineryTriangles: TriangleRow[] = [];
+  const legacyShadowTriangles: TriangleRow[] = [];
+  const trimTriangles: TriangleRow[] = [];
   const rearWallSegments: { side: number; minT: number; maxT: number; centerL: number; heightMeters: number; key: string }[] = [];
   lawn.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -106,8 +122,10 @@ function emittedColonnadeDoorGeometry(): EmittedColonnadeGeometry {
         vertices: vertices.map((vertex) => ({ t: vertex.t, l: vertex.l })),
       };
       if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, LAWN_COLONNADE_OPENING_MODEL.doorHex))) leafTriangles.push(row);
-      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0x6b6458))) panelTriangles.push({ centerT, centerL });
-      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0xf7f2e6))) trimTriangles.push({ centerT, centerL, minY: row.minY, maxY: row.maxY, vertices: row.vertices });
+      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0xcfc3ae))) panelTriangles.push(row);
+      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0xf5edde))) joineryTriangles.push(row);
+      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0x6b6458))) legacyShadowTriangles.push(row);
+      if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, 0xf7f2e6))) trimTriangles.push(row);
       if (vertexIndexes.every((vertexIndex) => chromaticColorMatches(colors, vertexIndex, BRICK))) {
         const heightMeters = row.maxY - row.minY;
         const minT = Math.min(...vertices.map((vertex) => vertex.t));
@@ -139,6 +157,24 @@ function emittedColonnadeDoorGeometry(): EmittedColonnadeGeometry {
       triangleCount: pair.length,
     });
   }
+  const pairRectangles = (triangles: TriangleRow[], label: string): EmittedRectangle[] => {
+    if (triangles.length % 2 !== 0) throw new Error(`unpaired emitted ${label} triangle count ${triangles.length}`);
+    const rectangles: EmittedRectangle[] = [];
+    for (let index = 0; index < triangles.length; index += 2) {
+      const pair = triangles.slice(index, index + 2);
+      rectangles.push({
+        centerT: pair.reduce((total, triangle) => total + triangle.centerT, 0) / 2,
+        centerL: pair.reduce((total, triangle) => total + triangle.centerL, 0) / 2,
+        widthMeters: Math.max(...pair.map((triangle) => triangle.maxU)) - Math.min(...pair.map((triangle) => triangle.minU)),
+        heightMeters: Math.max(...pair.map((triangle) => triangle.maxY)) - Math.min(...pair.map((triangle) => triangle.minY)),
+        minY: Math.min(...pair.map((triangle) => triangle.minY)),
+        maxY: Math.max(...pair.map((triangle) => triangle.maxY)),
+      });
+    }
+    return rectangles;
+  };
+  const panelRectangles = pairRectangles(panelTriangles, "panel-field");
+  const joineryRectangles = pairRectangles(joineryTriangles, "painted-joinery");
   const casingTrianglesPerLeaf = leafQuads.map((leaf) => trimTriangles.filter((triangle) => (
     Math.abs(triangle.centerT - leaf.centerT) < 0.72
     && Math.abs(triangle.centerL - leaf.centerL) < 0.35
@@ -213,7 +249,18 @@ function emittedColonnadeDoorGeometry(): EmittedColonnadeGeometry {
   const uniqueRearWallSegments = [...new Map(rearWallSegments.map((segment) => [segment.key, segment])).values()]
     .map(({ key: _key, ...segment }) => segment)
     .sort((a, b) => a.side - b.side || a.minT - b.minT);
-  return { leafQuads, panelTriangles: panelTriangles.length, casingTrianglesPerLeaf, minimumLeafClearanceMeters, minimumCasingClearanceMeters, rearWallSegments: uniqueRearWallSegments };
+  return {
+    leafQuads,
+    panelTriangles: panelTriangles.length,
+    joineryTriangles: joineryTriangles.length,
+    legacyShadowTriangles: legacyShadowTriangles.length,
+    panelRectangles,
+    joineryRectangles,
+    casingTrianglesPerLeaf,
+    minimumLeafClearanceMeters,
+    minimumCasingClearanceMeters,
+    rearWallSegments: uniqueRearWallSegments,
+  };
 }
 
 function legacyColonnadeBackWallTrianglesInTerrain(): number {
@@ -315,6 +362,7 @@ describe("Lawn connector walk-facing door census", () => {
     expect(LAWN_COLONNADE_OPENING_MODEL.construction).toContain("no walk-facing window/shutter/sash geometry");
     expect(scan.unsupportedTransomCount).toBe(0);
     expect(scan.roomMassPunctureCount).toBe(0);
+    expect(scan.coplanarDuplicateTrimCount).toBe(0);
     expect(scan.doorPanelScan).toEqual({
       centerVerticalStileCueCountPerDoor: 1,
       horizontalRailCueCountPerDoor: 2,
@@ -324,35 +372,79 @@ describe("Lawn connector walk-facing door census", () => {
     });
   });
 
-  it("meets the hard door cost ceiling and strongly negative landmark triangle delta", () => {
+  it("locks the exact crafted-door triangle decomposition inside the hard cost ceiling", () => {
     const scan = scanLawnColonnadeOpeningRhythm(world, terrain);
-    expect(LAWN_COLONNADE_OPENING_MODEL.trianglesPerDoor).toBe(14);
-    expect(LAWN_COLONNADE_OPENING_MODEL.trianglesPerDoor).toBeLessThanOrEqual(16);
-    expect(scan.correctedTargetDoorTriangles).toBe(728);
-    expect(scan.correctedTargetDoorTriangles).toBeLessThanOrEqual(832);
-    // The exact emitted-mesh census is asserted below; the merged-landmark
-    // exact-count test independently fixes candidate lawn triangles at 19,580
-    // versus the literal 22,632 PR144 baseline (-3,052).
+    expect(LAWN_COLONNADE_OPENING_MODEL.trianglesPerDoor).toBe(30);
+    expect(LAWN_COLONNADE_OPENING_MODEL.trianglesPerDoor).toBeLessThanOrEqual(40);
+    expect(scan.correctedTargetDoorTriangles).toBe(1560);
+    expect(scan.correctedTargetDoorTriangles).toBeLessThanOrEqual(2080);
+    // Exact decomposition per door: 6 casing + 2 uncut leaf backing + 12
+    // discrete panel-field + 10 pale stile/interior-rail triangles = 30.
+    // This is +16 per door / +832 total over the frozen PR146 black-cue
+    // baseline (14 per door / 728 total), within the +1,352 hard regression cap.
   });
 
 
-  it("inspects real emitted leaf/panel/casing geometry rather than trusting only the placement twin", () => {
+  it("inspects real emitted leaf/panel/joinery/casing geometry rather than trusting only the placement twin", () => {
     const emitted = emittedColonnadeDoorGeometry();
     expect(emitted.leafQuads).toHaveLength(52);
-    expect(emitted.panelTriangles).toBe(312);
+    expect(emitted.panelTriangles).toBe(624);
+    expect(emitted.joineryTriangles).toBe(520);
+    expect(emitted.legacyShadowTriangles).toBe(0);
+    expect(emitted.panelRectangles).toHaveLength(312);
+    expect(emitted.joineryRectangles).toHaveLength(260);
     expect(emitted.casingTrianglesPerLeaf).toEqual(Array.from({ length: 52 }, () => 6));
     expect(emitted.minimumLeafClearanceMeters).toBeGreaterThanOrEqual(0.055);
     expect(emitted.minimumCasingClearanceMeters).toBeGreaterThanOrEqual(0.030);
     expect(emitted.leafQuads.reduce((total, leaf) => total + leaf.triangleCount, 0)).toBe(104);
-    expect(104 + 312 + emitted.casingTrianglesPerLeaf.reduce((total, count) => total + count, 0)).toBe(728);
+    expect(104 + 624 + 520 + emitted.casingTrianglesPerLeaf.reduce((total, count) => total + count, 0)).toBe(1560);
     for (const leaf of emitted.leafQuads) {
       expect(leaf.triangleCount).toBe(2);
       expect(leaf.widthMeters).toBeCloseTo(LAWN_COLONNADE_OPENING_MODEL.doorLeafWidthMeters, 3);
       expect(leaf.minY).toBeCloseTo(LAWN_COLONNADE_OPENING_MODEL.doorSillYMeters, 5);
       expect(leaf.maxY).toBeCloseTo(LAWN_COLONNADE_OPENING_MODEL.doorHeadYMeters - 0.04, 5);
     }
-    // Emission order is west census order followed by east census order; exact
-    // leaf centers therefore provide a real built-mesh census independent of
+
+    // Emission order is west census order followed by east census order. Within
+    // each door the helper emits six panel-field quads followed by five pale
+    // joinery quads, so exact chunks provide a real mesh-signature inspection.
+    for (let doorIndex = 0; doorIndex < 52; doorIndex += 1) {
+      const leaf = emitted.leafQuads[doorIndex]!;
+      const panels = emitted.panelRectangles.slice(doorIndex * 6, doorIndex * 6 + 6);
+      const joinery = emitted.joineryRectangles.slice(doorIndex * 5, doorIndex * 5 + 5);
+      expect(panels).toHaveLength(6);
+      expect(joinery).toHaveLength(5);
+      expect(panels.map((panel) => Number(panel.widthMeters.toFixed(3)))).toEqual(Array.from({ length: 6 }, () => 0.15));
+      expect(panels.map((panel) => Number(panel.heightMeters.toFixed(3)))).toEqual(Array.from({ length: 6 }, () => 0.24));
+      // Discrete small equal fields never span full leaf width/height and cannot
+      // merge into the rejected continuous full-height/full-width dark plus bars.
+      for (const panel of panels) {
+        expect(panel.widthMeters).toBeLessThan(0.18);
+        expect(panel.heightMeters).toBeLessThan(0.28);
+        expect(Math.abs(panel.centerT - leaf.centerT)).toBeLessThan(0.35);
+      }
+      const stiles = joinery.filter((rectangle) => rectangle.heightMeters > 2);
+      const rails = joinery.filter((rectangle) => rectangle.heightMeters < 0.2);
+      expect(stiles).toHaveLength(3);
+      expect(rails).toHaveLength(2);
+      expect(stiles.map((rectangle) => Number(rectangle.heightMeters.toFixed(2)))).toEqual(Array.from({ length: 3 }, () => 2.14));
+      expect(stiles.every((rectangle) => rectangle.widthMeters <= 0.101)).toBe(true);
+      expect(rails.map((rectangle) => Number(rectangle.widthMeters.toFixed(2)))).toEqual([0.74, 0.74]);
+      expect(rails.map((rectangle) => Number(rectangle.heightMeters.toFixed(2)))).toEqual([0.11, 0.11]);
+      // Panel, stile, and rail planes are separated by millimeters rather than
+      // coplanar duplicate strips. Lateral sign flips east/west, so compare
+      // absolute axis-lateral offsets from the uncut leaf plane.
+      const panelPlaneStep = panels.reduce((total, panel) => total + Math.abs(panel.centerL - leaf.centerL), 0) / panels.length;
+      const stilePlaneStep = stiles.reduce((total, rectangle) => total + Math.abs(rectangle.centerL - leaf.centerL), 0) / stiles.length;
+      const railPlaneStep = rails.reduce((total, rectangle) => total + Math.abs(rectangle.centerL - leaf.centerL), 0) / rails.length;
+      expect(panelPlaneStep).toBeGreaterThan(0.0015);
+      expect(panelPlaneStep).toBeLessThan(0.0025);
+      expect(stilePlaneStep).toBeGreaterThan(0.009);
+      expect(stilePlaneStep).toBeLessThan(0.011);
+      expect(railPlaneStep).toBeGreaterThan(0.013);
+      expect(railPlaneStep).toBeLessThan(0.015);
+    }
+    // Exact leaf centers provide a real built-mesh census independent of
     // triangle-count arithmetic.
     const expectedCenters = LAWN_RANGE_DOOR_EVIDENCE_ENTRIES.flatMap((entry) => entry.axisPositionsMeters);
     expect(emitted.leafQuads.map((leaf) => Number(leaf.centerT.toFixed(2)))).toEqual(expectedCenters.map((value) => Number(value.toFixed(2))));

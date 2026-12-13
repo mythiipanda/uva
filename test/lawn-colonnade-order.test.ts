@@ -256,12 +256,12 @@ describe("Lawn colonnade order construction", () => {
     }
   });
 
-  it("hits the exact cost-neutralized Lawn triangle budget", () => {
+  it("hits the exact documented Lawn triangle budget", () => {
     const scan = orderScan();
-    expect(scan.lawnTriangles).toBe(22740);
-    expect(scan.lawnTriangles).toBeLessThanOrEqual(22850);
-    expect(scan.lawnTriangles + 1375).toBe(24115);
-    expect(scan.lawnTriangles + 1375).toBeLessThanOrEqual(24200);
+    expect(scan.lawnTriangles).toBe(23572);
+    expect(scan.lawnTriangles).toBeLessThanOrEqual(23682);
+    expect(scan.lawnTriangles + 1375).toBe(24947);
+    expect(scan.lawnTriangles + 1375).toBeLessThanOrEqual(25032);
     expect(scan.columnCount * LAWN_COLONNADE_ORDER_MODEL.netAddedTrianglesPerColumn).toBe(920);
   });
 });
