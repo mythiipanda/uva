@@ -7,7 +7,7 @@ import { colorRGB } from "../src/game/render/merge";
 import { axisCoords, lawnAxis } from "../src/game/world/lawn";
 import { buildLawnSection, sampleLongitudinalCenterline } from "../src/game/world/lawn-section";
 import { buildLandmarks } from "../src/game/world/landmarks";
-import { LAWN_COLONNADE_OPENING_MODEL, scanLawnColonnadeOpeningRhythm } from "../src/game/world/landmarks/lawn";
+import { LAWN_COLONNADE_OPENING_MODEL, colonnadeUpperConstructionIntervals, scanLawnColonnadeOpeningRhythm } from "../src/game/world/landmarks/lawn";
 import {
   LAWN_RANGE_CHIMNEY_TOTAL_CENSUS,
   LAWN_RANGE_DOOR_EVIDENCE_ENTRIES,
@@ -450,19 +450,39 @@ describe("Lawn connector walk-facing door census", () => {
     expect(emitted.leafQuads.map((leaf) => Number(leaf.centerT.toFixed(2)))).toEqual(expectedCenters.map((value) => Number(value.toFixed(2))));
   });
 
-  it("keeps the authored rear wall continuously present across the full colonnade interval after legacy-strip reconciliation", () => {
+  it("keeps the authored rear wall continuous inside each uninterrupted connector interval after legacy-strip reconciliation", () => {
     const emitted = emittedColonnadeDoorGeometry();
-    for (const side of [-1, 1]) {
+    const section = buildLawnSection(world);
+    if (!section) throw new Error("Lawn section required");
+    for (const side of [-1, 1] as const) {
       const segments = emitted.rearWallSegments
         .filter((segment) => segment.side === side)
         .sort((a, b) => a.minT - b.minT);
-      expect(segments.length).toBeGreaterThanOrEqual(16);
+      expect(segments).toHaveLength(side === -1 ? 14 : 15);
       expect(segments[0]!.minT).toBeLessThanOrEqual(12.01);
       expect(segments[segments.length - 1]!.maxT).toBeGreaterThanOrEqual(197.99);
-      for (let index = 1; index < segments.length; index += 1) {
-        expect(segments[index]!.minT).toBeLessThanOrEqual(segments[index - 1]!.maxT + 0.01);
-      }
       expect(segments.every((segment) => segment.heightMeters > 2.2)).toBe(true);
+      // Panel overlap at the clipped end is only a 22.5mm construction seam.
+      // No wall segment may penetrate the measured pavilion interior beyond
+      // the lane's 30mm endpoint/miter allowance.
+      for (const segment of segments) {
+        for (const interruption of section.colonnadePavilionInterruptions.filter((entry) => entry.side === side)) {
+          const overlap = Math.max(0, Math.min(segment.maxT, interruption.maxT - 0.03) - Math.max(segment.minT, interruption.minT + 0.03));
+          expect(overlap, `${segment.minT.toFixed(2)}..${segment.maxT.toFixed(2)} crosses ${interruption.pavilionId}`).toBeLessThanOrEqual(0.005);
+        }
+      }
+      // Within every exact complement interval, the individually emitted wall
+      // quads still form continuous coverage rather than leaving door-scale
+      // holes behind the connector openings.
+      for (const [intervalMin, intervalMax] of colonnadeUpperConstructionIntervals(section, side)) {
+        let coveredThrough = intervalMin;
+        for (const segment of segments) {
+          if (segment.minT <= coveredThrough + 0.04 && segment.maxT > coveredThrough) {
+            coveredThrough = Math.max(coveredThrough, segment.maxT);
+          }
+        }
+        expect(coveredThrough, `rear wall fragmented ${side} ${intervalMin.toFixed(2)}..${intervalMax.toFixed(2)}`).toBeGreaterThanOrEqual(intervalMax - 0.04);
+      }
     }
   });
 
