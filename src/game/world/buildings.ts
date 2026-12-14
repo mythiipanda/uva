@@ -40,6 +40,7 @@ import {
   type BuildingRoofOutcome,
   type RoofGenerationMethod,
 } from "./roof-skeleton";
+import { isChemistryMassingBuilding, pushChemistryUpperMassing } from "./chemistry-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -211,7 +212,25 @@ export function pushBuilding(
 ): void {
   if (building.footprint.length < 3) return;
   if (SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS.has(building.id)) return;
-  const ring = ensureCCW(building.footprint);
+  // R3ENGCHEMMASSING1: NAIP/nDSM evidence falsifies the baked continuous hip
+  // for Chemistry alone. Reclassifying only this emission as flat lets the
+  // existing ordinary flat-cap/parapet path own the lower envelope while the
+  // measured upper volumes below replace the false roof structure. The input
+  // world record, collision, and every other building are unchanged.
+  const chemistryMassing = isChemistryMassingBuilding(building.id);
+  // World-pack buildings expose footprint/holes through prototype getters for
+  // lazy binary decoding. A plain object spread would sever those getters in
+  // the worker path, so the single-building roof override must proxy rather
+  // than clone the record.
+  const emissionBuilding: WorldBuilding = chemistryMassing
+    ? new Proxy(building, {
+        get(target, property, receiver) {
+          if (property === "roof") return "flat";
+          return Reflect.get(target, property, receiver);
+        },
+      })
+    : building;
+  const ring = ensureCCW(emissionBuilding.footprint);
   const centroid = polygonCentroid(ring);
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
   const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
@@ -227,13 +246,13 @@ export function pushBuilding(
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
   const facadeMeta = stableFacadeShaderEncoding(encodeFacadeShaderMeta(
-    resolveFacade(building),
-    building.kind === "landmark" ? "brick" : building.material,
+    resolveFacade(emissionBuilding),
+    emissionBuilding.kind === "landmark" ? "brick" : emissionBuilding.material,
     h,
     hashString(`${building.id}:facade-shader`) & 1,
   ));
 
-  const architectureBuilding = architectureBuildingWithLawnRangeEvidence(building, h);
+  const architectureBuilding = architectureBuildingWithLawnRangeEvidence(emissionBuilding, h);
   const lawnRangeEvidence = lawnRangeMassingEvidenceFor(building.id);
   const suppressedOpeningEdgeIndices = lawnRangeEvidence?.simplifiedOpeningEdgeIndices;
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
@@ -281,9 +300,9 @@ export function pushBuilding(
       ...(foundationOpeningOwnership.length > 0 ? { openingOwnership: foundationOpeningOwnership } : {}),
     });
   }
-  const pitched = building.roof === "hipped" || building.roof === "custom" || building.roof === "gabled";
+  const pitched = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
   if (!pitched) {
-    pushPolygonCap(solid, simple, holes, h, building.roof === "flat" ? ROOF_SLATE : 0x2e3238);
+    pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
   if (nestedMaePart) {
@@ -326,13 +345,37 @@ export function pushBuilding(
         ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
         ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
         ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
+        // The flat-emission override must not activate the generic flat-roof
+        // parapet/coping system for Chemistry: its height and projection are
+        // typology-inferred rather than measured for this roof. Suppressing it
+        // is part of replacing the false hip; the evidence-supported flat deck
+        // and measured upper shells remain. Lower wall courses/openings are
+        // unaffected.
+        ...(chemistryMassing ? { skipRoofline: true } : {}),
       },
     );
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
+  if (chemistryMassing) {
+    pushChemistryUpperMassing(solid, h, (shellRing, y0, y1) => {
+      pushExtrudedWallsEncoded(
+        solid,
+        shellRing,
+        y0,
+        y1,
+        facadeMeta,
+        0,
+        1,
+        null,
+        [],
+        shellRing.map(() => false),
+      );
+    });
+  }
+
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
-  const eaveOverhang = pitchedRoofEaveOverhang(building, halfW, minimumRingEdgeLength(simple));
+  const eaveOverhang = pitchedRoofEaveOverhang(emissionBuilding, halfW, minimumRingEdgeLength(simple));
   const holeCount = holes?.length ?? 0;
   const roofGeometryStartTriangle = solid.triangleCount;
   const skeletonCandidate = pitched && !building.landmarkId && building.kind !== "landmark" && (simple.length > 4 || holeCount > 0);
@@ -355,7 +398,7 @@ export function pushBuilding(
         ? noHoles ? "straight-skeleton-coarse-no-holes" : "straight-skeleton-coarse"
         : noHoles ? "straight-skeleton-no-holes" : "straight-skeleton";
       roofOutcome = {
-        roof: building.roof as BuildingRoofOutcome["roof"],
+        roof: emissionBuilding.roof as BuildingRoofOutcome["roof"],
         method,
         holeCount,
         holesPreserved: model.holeMode === "preserved",
@@ -369,7 +412,7 @@ export function pushBuilding(
       skeletonRoof = true;
     } else {
       roofOutcome = {
-        roof: building.roof as BuildingRoofOutcome["roof"],
+        roof: emissionBuilding.roof as BuildingRoofOutcome["roof"],
         method: "legacy-fallback",
         holeCount,
         holesPreserved: false,
@@ -388,10 +431,10 @@ export function pushBuilding(
     const roofBaseY = h - eaveDrop;
     const roofRise = rise + eaveDrop;
     const roofStart = solid.triangleCount;
-    if (building.roof === "hipped" || building.roof === "custom") {
+    if (emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom") {
       pushHipRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, ROOF_DARK);
-    } else if (building.roof === "gabled") {
-      pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, building.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
+    } else if (emissionBuilding.roof === "gabled") {
+      pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, emissionBuilding.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
     }
     if (roofOutcome) roofOutcome.triangles = solid.triangleCount - roofStart;
   }
