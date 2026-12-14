@@ -82,7 +82,7 @@ export interface GameSettings {
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   qualityPreference: "auto",
-  season: "winter",
+  season: "autumn",
   timeOfDay: "sunset",
   sound: true,
   reducedMotion: false,
