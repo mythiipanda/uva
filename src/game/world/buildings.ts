@@ -44,6 +44,11 @@ import { isChemistryMassingBuilding, pushChemistryUpperMassing } from "./chemist
 import { isClarkMassingBuilding, pushClarkMeasuredMassing } from "./clark-massing";
 import { isRobertsonMassingBuilding, pushRobertsonMeasuredMassing } from "./robertson-massing";
 import {
+  GRADUATE_HOTEL_LOWER_ENVELOPE_HEIGHT_METERS,
+  isGraduateHotelMassingBuilding,
+  pushGraduateHotelMeasuredMassing,
+} from "./graduate-hotel-massing";
+import {
   BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
   BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
   BOOKSTORE_PYRAMID_APEX_LOCAL_Y,
@@ -236,6 +241,7 @@ export function pushBuilding(
   const chemistryMassing = isChemistryMassingBuilding(building.id);
   const clarkMassing = isClarkMassingBuilding(building.id);
   const robertsonMassing = isRobertsonMassingBuilding(building.id);
+  const graduateHotelMassing = isGraduateHotelMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
@@ -258,7 +264,11 @@ export function pushBuilding(
   // not independent ground-founded shells. Their local vertical coordinates
   // therefore use the parent lower-envelope datum directly; the final pad
   // translation below is also the parent shell pad.
-  const h = nestedBookstorePart ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y : resolveBuildingHeight(building);
+  const h = nestedBookstorePart
+    ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y
+    : graduateHotelMassing
+      ? GRADUATE_HOTEL_LOWER_ENVELOPE_HEIGHT_METERS
+      : resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
@@ -334,7 +344,7 @@ export function pushBuilding(
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
   const pitched = standardPitchedRoof && !bookstorePyramidalPart;
-  if (!pitched && !robertsonMassing && !bookstorePyramidalPart) {
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !bookstorePyramidalPart) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -384,13 +394,13 @@ export function pushBuilding(
         // is part of replacing the false hip; the evidence-supported flat deck
         // and measured upper shells remain. Lower wall courses/openings are
         // unaffected.
-        ...(chemistryMassing || clarkMassing || robertsonMassing ? { skipRoofline: true } : {}),
+        ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing ? { skipRoofline: true } : {}),
       },
     );
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
-  if (chemistryMassing || clarkMassing || robertsonMassing) {
+  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing) {
     const pushUpperEncodedWall = (shellRing: readonly (readonly number[])[], y0: number, y1: number) => {
       pushExtrudedWallsEncoded(
         solid,
@@ -408,6 +418,7 @@ export function pushBuilding(
     if (chemistryMassing) pushChemistryUpperMassing(solid, h, pushUpperEncodedWall);
     if (clarkMassing) pushClarkMeasuredMassing(solid, simple, h, pushUpperEncodedWall);
     if (robertsonMassing) pushRobertsonMeasuredMassing(solid, simple, pushUpperEncodedWall);
+    if (graduateHotelMassing) pushGraduateHotelMeasuredMassing(solid, simple, pushUpperEncodedWall);
   }
 
   if (bookstorePyramidalPart) {

@@ -51,6 +51,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `proof-clark-massing.mjs` — Clark Hall measured multi-hip roofscape fixed-view visual/frame proof.
 - `proof-bookstore-parts.mjs` — University Bookstore nested-part union fixed-view visual/frame proof plus orthographic NAIP emission diagnostic.
 - `proof-robertson-massing.mjs` — Robertson Hall measured mixed flat/pitched roofscape fixed-view visual/frame proof.
+- `proof-graduate-hotel-massing.mjs` — Graduate Hotel measured podium/tower massing fixed-view visual/frame proof.
 - `proof-central-corner-hardscape.mjs` — central Corner hardscape proof.
 - `proof-clemons-library.mjs` — Clemons Library focused proof.
 - `proof-gilmer-hall.mjs` — Gilmer Hall focused proof.
