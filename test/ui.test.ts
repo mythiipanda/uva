@@ -42,8 +42,8 @@ describe("parsePersistedSlice", () => {
     expect(parsePersistedSlice(42)).toEqual({});
   });
 
-  it("uses the winter sunset first-run atmosphere when persisted time is absent or invalid", () => {
-    expect(defaultSettings().season).toBe("winter");
+  it("uses the autumn sunset first-run atmosphere when persisted time is absent or invalid", () => {
+    expect(defaultSettings().season).toBe("autumn");
     expect(defaultSettings().timeOfDay).toBe("sunset");
     const missing = parsePersistedSlice({ settings: {} });
     const invalid = parsePersistedSlice({ settings: { timeOfDay: "blue-hour" } });
