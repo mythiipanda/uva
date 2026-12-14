@@ -249,7 +249,7 @@ describe("Engineering Way measured facade opening ownership", () => {
   it("emits corridor detail into the existing ordinary solid/window chunk sinks inside documented triangle budgets", () => {
     const expectations = new Map([
       ["w44528542", { baseline: 294, after: 326, budget: 500 }],
-      ["w44528451", { baseline: 508, after: 536, budget: 600 }],
+      ["w44528451", { baseline: 508, after: 560, budget: 600 }],
       ["w44528421", { baseline: 370, after: 506, budget: 700 }],
       ["w44528393", { baseline: 312, after: 350, budget: 550 }],
     ] as const);
@@ -266,7 +266,7 @@ describe("Engineering Way measured facade opening ownership", () => {
       baselineTotal += expectation.baseline;
       afterTotal += triangles;
     }
-    expect(afterTotal - baselineTotal).toBe(234);
+    expect(afterTotal - baselineTotal).toBe(258);
     expect(afterTotal - baselineTotal).toBeLessThanOrEqual(6000);
   });
 
