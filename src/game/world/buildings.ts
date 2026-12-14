@@ -54,6 +54,11 @@ import {
   pushWilsdorfMeasuredMassing,
 } from "./wilsdorf-massing";
 import {
+  SAINT_PAUL_WALLPLATE_HEIGHT_METERS,
+  isSaintPaulMassingBuilding,
+  pushSaintPaulMeasuredMassing,
+} from "./saint-paul-massing";
+import {
   BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
   BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
   BOOKSTORE_PYRAMID_APEX_LOCAL_Y,
@@ -248,6 +253,12 @@ export function pushBuilding(
   const robertsonMassing = isRobertsonMassingBuilding(building.id);
   const graduateHotelMassing = isGraduateHotelMassingBuilding(building.id);
   const wilsdorfMassing = isWilsdorfMassingBuilding(building.id);
+  // R3SAINTPAULMASSING1: unlike the flat-roof massing lanes, Saint Paul's
+  // packed cross-shaped intersecting gable family is NAIP-plausible and is
+  // preserved. The correction lowers only the wallplate datum to the measured
+  // ridge-derived height and adds the measured compact tower/steeple mass; no
+  // roof-form reclassification proxy is applied.
+  const saintPaulMassing = isSaintPaulMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
@@ -276,7 +287,9 @@ export function pushBuilding(
       ? GRADUATE_HOTEL_LOWER_ENVELOPE_HEIGHT_METERS
       : wilsdorfMassing
         ? WILSDORF_LOWER_ENVELOPE_HEIGHT_METERS
-        : resolveBuildingHeight(building);
+        : saintPaulMassing
+          ? SAINT_PAUL_WALLPLATE_HEIGHT_METERS
+          : resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
@@ -408,7 +421,7 @@ export function pushBuilding(
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
-  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing) {
+  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing) {
     const pushUpperEncodedWall = (shellRing: readonly (readonly number[])[], y0: number, y1: number) => {
       pushExtrudedWallsEncoded(
         solid,
@@ -428,6 +441,7 @@ export function pushBuilding(
     if (robertsonMassing) pushRobertsonMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (graduateHotelMassing) pushGraduateHotelMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (wilsdorfMassing) pushWilsdorfMeasuredMassing(solid, simple, pushUpperEncodedWall);
+    if (saintPaulMassing) pushSaintPaulMeasuredMassing(solid, h, pushUpperEncodedWall);
   }
 
   if (bookstorePyramidalPart) {
