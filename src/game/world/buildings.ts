@@ -43,6 +43,17 @@ import {
 import { isChemistryMassingBuilding, pushChemistryUpperMassing } from "./chemistry-massing";
 import { isClarkMassingBuilding, pushClarkMeasuredMassing } from "./clark-massing";
 import { isRobertsonMassingBuilding, pushRobertsonMeasuredMassing } from "./robertson-massing";
+import {
+  BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
+  BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
+  BOOKSTORE_PYRAMID_APEX_LOCAL_Y,
+  bookstoreNestedPartUpperExteriorEdgeMask,
+  bookstoreOuterShellPadBaseY,
+  bookstorePyramidalRoofEvidenceFor,
+  isBookstorePartUnionNestedPart,
+  isBookstorePyramidalUnionPart,
+  pushBookstorePyramidalRoof,
+} from "./bookstore-part-union";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -225,6 +236,8 @@ export function pushBuilding(
   const chemistryMassing = isChemistryMassingBuilding(building.id);
   const clarkMassing = isClarkMassingBuilding(building.id);
   const robertsonMassing = isRobertsonMassingBuilding(building.id);
+  const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
+  const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
@@ -241,14 +254,22 @@ export function pushBuilding(
   const centroid = polygonCentroid(ring);
   const solid = chunks.sinkFor(centroid[0], centroid[1], "solid");
   const glazing = chunks.sinkFor(centroid[0], centroid[1], "window");
-  const h = resolveBuildingHeight(building);
+  // Interior Bookstore parts are union massing in the parent shell's datum,
+  // not independent ground-founded shells. Their local vertical coordinates
+  // therefore use the parent lower-envelope datum directly; the final pad
+  // translation below is also the parent shell pad.
+  const h = nestedBookstorePart ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y : resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
 
   const halfW = approximateHalfWidth(ring);
   const epsilon = Math.min(0.5, Math.max(0.15, halfW * 0.04));
-  const simple = simplifyRing(ring, epsilon);
+  // The small measured Bookstore part polygons share exact boundary segments.
+  // Retain those vertices so interior seam ownership can be suppressed exactly;
+  // the ordinary half-meter simplification would move walls across the measured
+  // part boundaries and recreate hidden duplicate interior faces.
+  const simple = nestedBookstorePart ? ring : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -265,21 +286,25 @@ export function pushBuilding(
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
   const nestedMaePart = isMaePartUnionNestedPart(building.id);
-  // Nested MAE parts are measured upper massing, not independent lower shells.
-  // They consequently have no opening census of their own: the outer measured
-  // shell owns every measured entrance and lower facade plane. Passing a null
-  // plan here is ownership suppression, not deletion of the part.
-  const openingPlan = nestedMaePart ? null : applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
+  const nestedUnionPart = nestedMaePart || nestedBookstorePart;
+  // Nested MAE/Bookstore parts are measured upper massing, not independent
+  // lower shells. They consequently have no opening census of their own: the
+  // outer measured shell owns every measured entrance and lower facade plane.
+  // Passing a null plan here is ownership suppression, not deletion of the part.
+  const openingPlan = nestedUnionPart ? null : applyEngineeringWayFacadeOwnership(architectureBuilding, simple, h, planFacadeOpenings(architectureBuilding, simple, h, {
     ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
     ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
     ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
     ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
   }), terrain);
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
+  const bookstoreUpperEdgeMask = nestedBookstorePart ? bookstoreNestedPartUpperExteriorEdgeMask(building.id, simple) : undefined;
   const wallBottom = nestedMaePart
     ? Math.min(h - 0.05, maeNestedPartUpperShellBottomLocalY(building.id, pad.base, terrain))
-    : -pad.skirtDepth;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], []);
+    : nestedBookstorePart
+      ? BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
+      : -pad.skirtDepth;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask);
   if (holes) {
     for (const hole of holes) {
       const holeOpeningGridPhases = hole.map((a, index) => {
@@ -293,7 +318,7 @@ export function pushBuilding(
       pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1, null, holeOpeningGridPhases, holeProceduralOpeningEdgeEligibility);
     }
   }
-  if (terrain && building.kind !== "landmark" && !building.landmarkId && !nestedMaePart) {
+  if (terrain && building.kind !== "landmark" && !building.landmarkId && !nestedUnionPart) {
     const foundationOpeningOwnership = openingPlan?.edges.flatMap((edge) => edge.openings
       .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
       .map((opening) => ({
@@ -307,12 +332,13 @@ export function pushBuilding(
       ...(foundationOpeningOwnership.length > 0 ? { openingOwnership: foundationOpeningOwnership } : {}),
     });
   }
-  const pitched = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  if (!pitched && !robertsonMassing) {
+  const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart;
+  if (!pitched && !robertsonMassing && !bookstorePyramidalPart) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" ? ROOF_SLATE : 0x2e3238);
   }
 
-  if (nestedMaePart) {
+  if (nestedUnionPart) {
     // The measured part still owns its additive upper architectural surface:
     // upper punched openings, roofline/parapet construction, coping, vents, and
     // rooftop massing. It does not own any entry census. Emitting into scratch
@@ -384,6 +410,12 @@ export function pushBuilding(
     if (robertsonMassing) pushRobertsonMeasuredMassing(solid, simple, pushUpperEncodedWall);
   }
 
+  if (bookstorePyramidalPart) {
+    const evidence = bookstorePyramidalRoofEvidenceFor(building.id);
+    if (!evidence) throw new Error(`Bookstore pyramidal part ${building.id} is missing measured apex evidence`);
+    pushBookstorePyramidalRoof(solid, simple, h, BOOKSTORE_PYRAMID_APEX_LOCAL_Y, evidence, ROOF_SLATE);
+  }
+
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
   const eaveOverhang = pitchedRoofEaveOverhang(emissionBuilding, halfW, minimumRingEdgeLength(simple));
   const holeCount = holes?.length ?? 0;
@@ -453,9 +485,10 @@ export function pushBuilding(
     pushLawnRangeChimneys(solid, building.id, ring, h, roofGeometryStartTriangle);
   }
   if (roofOutcome && onRoofOutcome) onRoofOutcome(roofOutcome);
-  if (pad.base !== 0) {
+  const verticalPadBase = nestedBookstorePart ? bookstoreOuterShellPadBaseY(terrain) : pad.base;
+  if (verticalPadBase !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {
-      for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + pad.base;
+      for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + verticalPadBase;
     }
   }
 }
@@ -521,9 +554,11 @@ function pushExtrudedWallsEncoded(
   openingPlan?: FacadeOpeningPlan | null,
   openingGridPhases: readonly number[] = [],
   proceduralOpeningEdgeEligibility: readonly boolean[] = [],
+  exteriorEdgeOwnership: readonly boolean[] = [],
 ): void {
   const metaR = encodeFacadeShaderColorR(meta.redMeta);
   for (let i = 0; i < ring.length; i += 1) {
+    if (normalSign === 1 && exteriorEdgeOwnership[i] === false) continue;
     const a = ring[i]!;
     const c = ring[(i + 1) % ring.length]!;
     const ex = c[0]! - a[0]!;
