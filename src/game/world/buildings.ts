@@ -41,6 +41,7 @@ import {
   type RoofGenerationMethod,
 } from "./roof-skeleton";
 import { isChemistryMassingBuilding, pushChemistryUpperMassing } from "./chemistry-massing";
+import { isClarkMassingBuilding, pushClarkMeasuredMassing } from "./clark-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -212,17 +213,18 @@ export function pushBuilding(
 ): void {
   if (building.footprint.length < 3) return;
   if (SUPPRESSED_SAME_FOOTPRINT_DUPLICATE_BUILDING_IDS.has(building.id)) return;
-  // R3ENGCHEMMASSING1: NAIP/nDSM evidence falsifies the baked continuous hip
-  // for Chemistry alone. Reclassifying only this emission as flat lets the
-  // existing ordinary flat-cap/parapet path own the lower envelope while the
-  // measured upper volumes below replace the false roof structure. The input
-  // world record, collision, and every other building are unchanged.
+  // R3ENGCHEMMASSING1/R3CLARKMASSING1: NAIP/nDSM evidence falsifies the baked
+  // continuous hip for Chemistry and Clark. Reclassifying only these emissions
+  // as flat lets the existing ordinary flat-cap path own the lower envelope
+  // while the measured upper volumes below replace the false roof structure.
+  // The input world records, collision, and every other building are unchanged.
   const chemistryMassing = isChemistryMassingBuilding(building.id);
+  const clarkMassing = isClarkMassingBuilding(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
   // than clone the record.
-  const emissionBuilding: WorldBuilding = chemistryMassing
+  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing
     ? new Proxy(building, {
         get(target, property, receiver) {
           if (property === "roof") return "flat";
@@ -351,14 +353,14 @@ export function pushBuilding(
         // is part of replacing the false hip; the evidence-supported flat deck
         // and measured upper shells remain. Lower wall courses/openings are
         // unaffected.
-        ...(chemistryMassing ? { skipRoofline: true } : {}),
+        ...(chemistryMassing || clarkMassing ? { skipRoofline: true } : {}),
       },
     );
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
-  if (chemistryMassing) {
-    pushChemistryUpperMassing(solid, h, (shellRing, y0, y1) => {
+  if (chemistryMassing || clarkMassing) {
+    const pushUpperEncodedWall = (shellRing: readonly (readonly number[])[], y0: number, y1: number) => {
       pushExtrudedWallsEncoded(
         solid,
         shellRing,
@@ -371,7 +373,9 @@ export function pushBuilding(
         [],
         shellRing.map(() => false),
       );
-    });
+    };
+    if (chemistryMassing) pushChemistryUpperMassing(solid, h, pushUpperEncodedWall);
+    if (clarkMassing) pushClarkMeasuredMassing(solid, simple, h, pushUpperEncodedWall);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);

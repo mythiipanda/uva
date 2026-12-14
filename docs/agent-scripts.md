@@ -48,6 +48,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `measure-terrain-storage.ts` — terrain height-storage representation measurement.
 - `proof-campbell-hall.mjs` — Campbell Hall focused proof.
 - `proof-chemistry-massing.mjs` — Chemistry Building measured-massing fixed-view visual/frame proof.
+- `proof-clark-massing.mjs` — Clark Hall measured multi-hip roofscape fixed-view visual/frame proof.
 - `proof-central-corner-hardscape.mjs` — central Corner hardscape proof.
 - `proof-clemons-library.mjs` — Clemons Library focused proof.
 - `proof-gilmer-hall.mjs` — Gilmer Hall focused proof.
