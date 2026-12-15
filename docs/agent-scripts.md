@@ -58,6 +58,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `proof-central-parking-massing.mjs` — Central Grounds Parking measured canopy/deck massing fixed-view visual/frame proof.
 - `proof-stacey-hall-massing.mjs` — Stacey Hall measured flat-deck massing fixed-view visual/frame proof.
 - `proof-draftsman-massing.mjs` — Draftsman Hotel measured tower/podium massing fixed-view visual/frame proof plus orthographic NAIP/nDSM diagnostic.
+- `proof-battle-massing.mjs` — Battle Building measured low/middle/high flat massing fixed-view visual/frame proof plus orthographic NAIP/nDSM diagnostic.
 - `proof-central-corner-hardscape.mjs` — central Corner hardscape proof.
 - `proof-clemons-library.mjs` — Clemons Library focused proof.
 - `proof-gilmer-hall.mjs` — Gilmer Hall focused proof.
