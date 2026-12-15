@@ -61,6 +61,11 @@ import {
 import { isCentralParkingMassingBuilding, pushCentralParkingMeasuredMassing } from "./central-parking-massing";
 import { STACEY_HALL_WALLPLATE_HEIGHT_METERS, isStaceyHallMassingBuilding } from "./stacey-hall-massing";
 import {
+  DRAFTSMAN_LOWER_ENVELOPE_HEIGHT_METERS,
+  isDraftsmanMassingBuilding,
+  pushDraftsmanMeasuredMassing,
+} from "./draftsman-massing";
+import {
   BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
   BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
   BOOKSTORE_PYRAMID_APEX_LOCAL_Y,
@@ -303,6 +308,12 @@ export function pushBuilding(
   // terrain-corrected datum; the ordinary flat-cap path then owns the single
   // horizontal deck. No upper service volume is represented.
   const staceyHallMassing = isStaceyHallMassingBuilding(building.id);
+  // R3DRAFTSMANMASSING1: the packed uniform 10.3 m slab is falsified by
+  // terrain-corrected nDSM/NAIP evidence. Draftsman remains a flat-roof lower
+  // envelope, but its wallplate drops to the measured low southwest datum while
+  // exactly four bounded tower/podium/step roof-mass shells replace the missing
+  // measured high-rise composition. Collision/input world ownership is unchanged.
+  const draftsmanMassing = isDraftsmanMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -342,7 +353,9 @@ export function pushBuilding(
           ? SAINT_PAUL_WALLPLATE_HEIGHT_METERS
           : staceyHallMassing
             ? STACEY_HALL_WALLPLATE_HEIGHT_METERS
-            : resolveBuildingHeight(building);
+            : draftsmanMassing
+              ? DRAFTSMAN_LOWER_ENVELOPE_HEIGHT_METERS
+              : resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
@@ -421,7 +434,7 @@ export function pushBuilding(
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
   const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !bookstorePyramidalPart && !nestedWilsonPart) {
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !bookstorePyramidalPart && !nestedWilsonPart) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -469,7 +482,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope) {
       // Wilson's false continuous hip is replaced by the measured lower cap.
@@ -494,7 +507,7 @@ export function pushBuilding(
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
-  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing || centralParkingMassing) {
+  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing || centralParkingMassing || draftsmanMassing) {
     const pushUpperEncodedWall = (shellRing: readonly (readonly number[])[], y0: number, y1: number) => {
       pushExtrudedWallsEncoded(
         solid,
@@ -516,6 +529,7 @@ export function pushBuilding(
     if (wilsdorfMassing) pushWilsdorfMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (saintPaulMassing) pushSaintPaulMeasuredMassing(solid, h, pushUpperEncodedWall);
     if (centralParkingMassing) pushCentralParkingMeasuredMassing(solid, h, pushUpperEncodedWall);
+    if (draftsmanMassing) pushDraftsmanMeasuredMassing(solid, simple, pushUpperEncodedWall);
   }
 
   if (bookstorePyramidalPart) {
