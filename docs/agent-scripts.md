@@ -54,6 +54,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `proof-graduate-hotel-massing.mjs` — Graduate Hotel measured podium/tower massing fixed-view visual/frame proof.
 - `proof-wilsdorf-massing.mjs` — Wilsdorf Hall measured terraced roofscape fixed-view visual/frame proof plus orthographic NAIP/nDSM diagnostic.
 - `proof-saint-paul-massing.mjs` — Saint Paul Memorial Episcopal Church measured wallplate/steeple massing fixed-view visual/frame proof.
+- `proof-central-parking-massing.mjs` — Central Grounds Parking measured canopy/deck massing fixed-view visual/frame proof.
 - `proof-central-corner-hardscape.mjs` — central Corner hardscape proof.
 - `proof-clemons-library.mjs` — Clemons Library focused proof.
 - `proof-gilmer-hall.mjs` — Gilmer Hall focused proof.

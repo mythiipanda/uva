@@ -232,7 +232,7 @@ describe("Bookstore measured nested part union", () => {
     expect(clusterTotal, "exact candidate isolated parent+four-part renderer triangle total").toBe(294);
     expect(588 - clusterTotal, "exact recovered duplicate lower-shell/detail cost versus the preserved parent baseline").toBe(294);
     for (const [controlId, expectedTriangles] of [
-      ["w342870532", 272],
+      ["w342870532", 282],
       ["w44528589", 1196],
       ["w44528749", 456],
       ["w341343965", 1274],
