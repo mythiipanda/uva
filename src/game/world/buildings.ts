@@ -58,6 +58,7 @@ import {
   isSaintPaulMassingBuilding,
   pushSaintPaulMeasuredMassing,
 } from "./saint-paul-massing";
+import { isCentralParkingMassingBuilding, pushCentralParkingMeasuredMassing } from "./central-parking-massing";
 import {
   BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
   BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
@@ -259,6 +260,11 @@ export function pushBuilding(
   // ridge-derived height and adds the measured compact tower/steeple mass; no
   // roof-form reclassification proxy is applied.
   const saintPaulMassing = isSaintPaulMassingBuilding(building.id);
+  // R3CENTRALPARKINGMASSING1: the packed two-level lower shell and garage
+  // facade remain unchanged. The measured correction adds exactly one bounded
+  // canopy/deck upper envelope over the contiguous high nDSM component while
+  // preserving the low southeast appendage at its measured two-level datum.
+  const centralParkingMassing = isCentralParkingMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
@@ -421,7 +427,7 @@ export function pushBuilding(
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
-  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing) {
+  if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing || centralParkingMassing) {
     const pushUpperEncodedWall = (shellRing: readonly (readonly number[])[], y0: number, y1: number) => {
       pushExtrudedWallsEncoded(
         solid,
@@ -442,6 +448,7 @@ export function pushBuilding(
     if (graduateHotelMassing) pushGraduateHotelMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (wilsdorfMassing) pushWilsdorfMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (saintPaulMassing) pushSaintPaulMeasuredMassing(solid, h, pushUpperEncodedWall);
+    if (centralParkingMassing) pushCentralParkingMeasuredMassing(solid, h, pushUpperEncodedWall);
   }
 
   if (bookstorePyramidalPart) {
