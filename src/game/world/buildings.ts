@@ -59,6 +59,7 @@ import {
   pushSaintPaulMeasuredMassing,
 } from "./saint-paul-massing";
 import { isCentralParkingMassingBuilding, pushCentralParkingMeasuredMassing } from "./central-parking-massing";
+import { STACEY_HALL_WALLPLATE_HEIGHT_METERS, isStaceyHallMassingBuilding } from "./stacey-hall-massing";
 import {
   BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y,
   BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
@@ -293,6 +294,15 @@ export function pushBuilding(
   // canopy/deck upper envelope over the contiguous high nDSM component while
   // preserving the low southeast appendage at its measured two-level datum.
   const centralParkingMassing = isCentralParkingMassingBuilding(building.id);
+  // R3STACEYMASSING1: Stacey Hall's packed 15.8 m wallplate plus hipped
+  // skeleton roof is a categorical roof-form and overheight falsehood. NAIP
+  // and the absolute MSHR surface show one nearly horizontal flat roof plane
+  // (q10-q90 spread 0.18 m) over ground falling about 4 m across the
+  // footprint. The hipped emission is suppressed completely by the flat-roof
+  // proxy below and the wallplate is replaced by the measured
+  // terrain-corrected datum; the ordinary flat-cap path then owns the single
+  // horizontal deck. No upper service volume is represented.
+  const staceyHallMassing = isStaceyHallMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -304,7 +314,7 @@ export function pushBuilding(
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
   // than clone the record.
-  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing
+  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing
     ? new Proxy(building, {
         get(target, property, receiver) {
           if (property === "roof") return "flat";
@@ -330,7 +340,9 @@ export function pushBuilding(
         ? WILSDORF_LOWER_ENVELOPE_HEIGHT_METERS
         : saintPaulMassing
           ? SAINT_PAUL_WALLPLATE_HEIGHT_METERS
-          : resolveBuildingHeight(building);
+          : staceyHallMassing
+            ? STACEY_HALL_WALLPLATE_HEIGHT_METERS
+            : resolveBuildingHeight(building);
   const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
@@ -457,7 +469,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope) {
       // Wilson's false continuous hip is replaced by the measured lower cap.

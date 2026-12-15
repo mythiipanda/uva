@@ -56,6 +56,7 @@ These are not canonical release gates, but they are current targeted measurement
 - `proof-saint-paul-massing.mjs` — Saint Paul Memorial Episcopal Church measured wallplate/steeple massing fixed-view visual/frame proof.
 - `proof-wilson-part-union.mjs` — Wilson Hall measured nested-part union fixed-view visual/frame proof plus NAIP/nDSM ownership diagnostic.
 - `proof-central-parking-massing.mjs` — Central Grounds Parking measured canopy/deck massing fixed-view visual/frame proof.
+- `proof-stacey-hall-massing.mjs` — Stacey Hall measured flat-deck massing fixed-view visual/frame proof.
 - `proof-central-corner-hardscape.mjs` — central Corner hardscape proof.
 - `proof-clemons-library.mjs` — Clemons Library focused proof.
 - `proof-gilmer-hall.mjs` — Gilmer Hall focused proof.
