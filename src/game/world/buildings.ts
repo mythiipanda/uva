@@ -70,6 +70,14 @@ import {
   isBookstorePyramidalUnionPart,
   pushBookstorePyramidalRoof,
 } from "./bookstore-part-union";
+import {
+  WILSON_NESTED_UPPER_WALLPLATE_LOCAL_Y,
+  WILSON_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
+  isWilsonLowerEnvelopeBuilding,
+  isWilsonPartUnionNestedPart,
+  pushWilsonMeasuredRoofscape,
+  wilsonOuterShellPadBaseY,
+} from "./wilson-part-union";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -163,6 +171,26 @@ function appendSinkTrianglesAboveY(target: GeometrySink, source: GeometrySink, m
       (source.positions[offset + 1] ?? -Infinity) < minimumY - 1e-6
       || (source.positions[offset + 4] ?? -Infinity) < minimumY - 1e-6
       || (source.positions[offset + 7] ?? -Infinity) < minimumY - 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
+/** Appends only detail triangles wholly at or below a pad-relative ownership
+ * plane. This is the inverse ownership filter used when a false pitched roof is
+ * replaced by a lower measured cap: complete facade/cornice fragments survive,
+ * while complete chimney/vent masses authored for the removed roof volume are
+ * not clipped into floating partial fragments. */
+function appendSinkTrianglesBelowY(target: GeometrySink, source: GeometrySink, maximumY: number): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
     ) continue;
     target.positions.push(...source.positions.slice(offset, offset + 9));
     target.normals.push(...source.normals.slice(offset, offset + 9));
@@ -267,6 +295,11 @@ export function pushBuilding(
   const centralParkingMassing = isCentralParkingMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
+  // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
+  // the Bookstore cluster, but its evidence supports a lower level outer roof
+  // cap plus one flat-topped upper roofscape rather than upper point pyramids.
+  const wilsonLowerEnvelope = isWilsonLowerEnvelopeBuilding(building.id);
+  const nestedWilsonPart = isWilsonPartUnionNestedPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
@@ -289,7 +322,9 @@ export function pushBuilding(
   // translation below is also the parent shell pad.
   const h = nestedBookstorePart
     ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y
-    : graduateHotelMassing
+    : nestedWilsonPart
+      ? WILSON_NESTED_UPPER_WALLPLATE_LOCAL_Y
+      : graduateHotelMassing
       ? GRADUATE_HOTEL_LOWER_ENVELOPE_HEIGHT_METERS
       : wilsdorfMassing
         ? WILSDORF_LOWER_ENVELOPE_HEIGHT_METERS
@@ -303,10 +338,11 @@ export function pushBuilding(
   const halfW = approximateHalfWidth(ring);
   const epsilon = Math.min(0.5, Math.max(0.15, halfW * 0.04));
   // The small measured Bookstore part polygons share exact boundary segments.
-  // Retain those vertices so interior seam ownership can be suppressed exactly;
-  // the ordinary half-meter simplification would move walls across the measured
-  // part boundaries and recreate hidden duplicate interior faces.
-  const simple = nestedBookstorePart ? ring : simplifyRing(ring, epsilon);
+  // Wilson's nested ring likewise carries measured re-entrant roofscape edges.
+  // Retain those vertices so ownership and plan-face derivation stay exact;
+  // the ordinary half-meter simplification would move walls across measured
+  // part boundaries or collapse Wilson's evidence-bearing roofscape shape.
+  const simple = nestedBookstorePart || nestedWilsonPart ? ring : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -323,8 +359,8 @@ export function pushBuilding(
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
   const nestedMaePart = isMaePartUnionNestedPart(building.id);
-  const nestedUnionPart = nestedMaePart || nestedBookstorePart;
-  // Nested MAE/Bookstore parts are measured upper massing, not independent
+  const nestedUnionPart = nestedMaePart || nestedBookstorePart || nestedWilsonPart;
+  // Nested MAE/Bookstore/Wilson parts are measured upper massing, not independent
   // lower shells. They consequently have no opening census of their own: the
   // outer measured shell owns every measured entrance and lower facade plane.
   // Passing a null plan here is ownership suppression, not deletion of the part.
@@ -340,7 +376,9 @@ export function pushBuilding(
     ? Math.min(h - 0.05, maeNestedPartUpperShellBottomLocalY(building.id, pad.base, terrain))
     : nestedBookstorePart
       ? BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
-      : -pad.skirtDepth;
+      : nestedWilsonPart
+        ? WILSON_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
+        : -pad.skirtDepth;
   pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask);
   if (holes) {
     for (const hole of holes) {
@@ -370,9 +408,9 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !bookstorePyramidalPart) {
-    pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" ? ROOF_SLATE : 0x2e3238);
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !bookstorePyramidalPart && !nestedWilsonPart) {
+    pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
   if (nestedUnionPart) {
@@ -395,35 +433,52 @@ export function pushBuilding(
         ...(holes && holes.length > 0 ? { holes } : {}),
         openingPlan: null,
         skipEntrance: true,
+        // Wilson's measured roofscape starts directly at the upper wallplate;
+        // the generic gable/cornice roofline would be an unmeasured intersection
+        // artifact there. Parent Wilson facade roofline behavior is unchanged.
+        ...(nestedWilsonPart ? { skipRoofline: true } : {}),
         ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
       },
     );
     appendSinkTrianglesAboveY(solid, upperDetailSolid, wallBottom);
     appendSinkTrianglesAboveY(glazing, upperDetailGlazing, wallBottom);
   } else {
-    pushBuildingArchitecture(
-      solid,
-      glazing,
-      architectureBuilding,
-      simple,
-      h,
-      {
-        ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
-        ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
-        ...(holes && holes.length > 0 ? { holes } : {}),
-        openingPlan,
-        ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
-        ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
-        ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
-        // The flat-emission override must not activate the generic flat-roof
-        // parapet/coping system for Chemistry: its height and projection are
-        // typology-inferred rather than measured for this roof. Suppressing it
-        // is part of replacing the false hip; the evidence-supported flat deck
-        // and measured upper shells remain. Lower wall courses/openings are
-        // unaffected.
-        ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing ? { skipRoofline: true } : {}),
-      },
-    );
+    const architectureOptions = {
+      ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+      ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
+      ...(holes && holes.length > 0 ? { holes } : {}),
+      openingPlan,
+      ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
+      ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
+      ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
+      // The flat-emission override must not activate the generic flat-roof
+      // parapet/coping system for Chemistry: its height and projection are
+      // typology-inferred rather than measured for this roof. Suppressing it
+      // is part of replacing the false hip; the evidence-supported flat deck
+      // and measured upper shells remain. Lower wall courses/openings are
+      // unaffected.
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing ? { skipRoofline: true } : {}),
+    };
+    if (wilsonLowerEnvelope) {
+      // Wilson's false continuous hip is replaced by the measured lower cap.
+      // Chimneys/vents generated for that removed hip volume must not float
+      // above the cap. Facade, entrance, wall-course, opening, and cornice
+      // fragments below the wall-to-roof intersection are preserved complete.
+      const lowerDetailSolid = createSink();
+      const lowerDetailGlazing = createSink();
+      pushBuildingArchitecture(lowerDetailSolid, lowerDetailGlazing, architectureBuilding, simple, h, architectureOptions);
+      appendSinkTrianglesBelowY(solid, lowerDetailSolid, h + 0.08);
+      appendSinkTrianglesBelowY(glazing, lowerDetailGlazing, h + 0.08);
+    } else {
+      pushBuildingArchitecture(
+        solid,
+        glazing,
+        architectureBuilding,
+        simple,
+        h,
+        architectureOptions,
+      );
+    }
     pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
   }
 
@@ -455,6 +510,9 @@ export function pushBuilding(
     const evidence = bookstorePyramidalRoofEvidenceFor(building.id);
     if (!evidence) throw new Error(`Bookstore pyramidal part ${building.id} is missing measured apex evidence`);
     pushBookstorePyramidalRoof(solid, simple, h, BOOKSTORE_PYRAMID_APEX_LOCAL_Y, evidence, ROOF_SLATE);
+  }
+  if (nestedWilsonPart) {
+    pushWilsonMeasuredRoofscape(solid, simple, h, ROOF_SLATE);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
@@ -526,7 +584,7 @@ export function pushBuilding(
     pushLawnRangeChimneys(solid, building.id, ring, h, roofGeometryStartTriangle);
   }
   if (roofOutcome && onRoofOutcome) onRoofOutcome(roofOutcome);
-  const verticalPadBase = nestedBookstorePart ? bookstoreOuterShellPadBaseY(terrain) : pad.base;
+  const verticalPadBase = nestedBookstorePart ? bookstoreOuterShellPadBaseY(terrain) : nestedWilsonPart ? wilsonOuterShellPadBaseY(terrain) : pad.base;
   if (verticalPadBase !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {
       for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + verticalPadBase;
