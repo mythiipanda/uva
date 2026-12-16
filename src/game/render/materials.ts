@@ -18,6 +18,17 @@ import { newCabellCourtEdgeChainageEndpointsMeters } from "../world/new-cabell-c
 import { centralPaverPackedAtlasTexture, centralPaverTextureActiveUniform } from "./central-paver-texture";
 import { curvedBluestonePackedAtlasTexture, curvedBluestoneTextureActiveUniform } from "./curved-bluestone-texture";
 import { facadeBrickPackedAtlasTexture, facadeBrickTextureActiveUniform } from "./facade-brick-texture";
+import {
+  LAWN_NAIP_RESIDUAL_GREENNESS_ENVELOPE,
+  LAWN_NAIP_RESIDUAL_HIGH_PASS_SIGMA_METERS,
+  LAWN_NAIP_RESIDUAL_L_MAX,
+  LAWN_NAIP_RESIDUAL_L_MIN,
+  LAWN_NAIP_RESIDUAL_T_MAX,
+  LAWN_NAIP_RESIDUAL_T_MIN,
+  LAWN_NAIP_RESIDUAL_VEGETATEDNESS_ENVELOPE,
+  LAWN_NAIP_RESIDUAL_VEGETATEDNESS_REFERENCE_MEDIAN,
+  lawnNaipResidualTexture,
+} from "./lawn-naip-residual";
 
 /** Reserved positive-color signatures for the Cobb/Shumway court mineral
  * ownership regions. They are deliberately ordinary non-negative vertex colors
@@ -1887,6 +1898,51 @@ if (uvaSurfaceDetail > 0.001) {
   float uvaTurfCompression = mix(uvaTurfCompressionNear, uvaTurfCompressionFar, uvaTurfCompressionDistance);
   uvaVegetationColor = mix(uvaVegetationColor, ${TURF_REFERENCE_ALBEDO}, uvaTurfCompression);
   uvaVegetationColor *= vec3(1.0 + uvaLawnMowing * 0.046, 1.0 + uvaLawnMowing * 0.04, 1.0 + uvaLawnMowing * 0.027);
+  // Measured UVA Lawn macro-composition residual. The texture is not an
+  // aerial brightness map: R is a zero-mean residual in the average log
+  // green/red and green/blue ratio and G is a zero-mean NDVI vegetatedness
+  // residual, each normalized by its own measured q05/q95 envelope offline.
+  // Reapplying that measured envelope here is a unit conversion back to the
+  // dimensionless residual, not an artistic amplitude control. Sampling is
+  // hard-owned by the existing Lawn grass mask and panel domain; paths,
+  // hardscape, non-Lawn grass, and all vertical surfaces execute no read.
+  if (uvaLawnMask > 0.001
+    && uvaLawnT >= ${glslFloat(LAWN_NAIP_RESIDUAL_T_MIN)} && uvaLawnT < ${glslFloat(LAWN_NAIP_RESIDUAL_T_MAX)}
+    && uvaLawnL >= ${glslFloat(LAWN_NAIP_RESIDUAL_L_MIN)} && uvaLawnL < ${glslFloat(LAWN_NAIP_RESIDUAL_L_MAX)}) {
+    vec2 uvaLawnNaipUv = vec2(
+      (uvaLawnT - ${glslFloat(LAWN_NAIP_RESIDUAL_T_MIN)}) / ${glslFloat(LAWN_NAIP_RESIDUAL_T_MAX - LAWN_NAIP_RESIDUAL_T_MIN)},
+      (uvaLawnL - ${glslFloat(LAWN_NAIP_RESIDUAL_L_MIN)}) / ${glslFloat(LAWN_NAIP_RESIDUAL_L_MAX - LAWN_NAIP_RESIDUAL_L_MIN)}
+    );
+    vec2 uvaLawnNaipResidualSample = (texture2D(uvaLawnNaipResidual, uvaLawnNaipUv).rg * 255.0 - 128.0) / 127.0;
+    // The measurement panel is a finite owned window, not a repeatable tile.
+    // Feather only the outer high-pass-sigma margin (5m, inside the measured
+    // 2-20m band) so the finite registration boundary cannot print as a seam;
+    // the interior response remains the unscaled measured residual.
+    float uvaLawnNaipBoundaryFade = smoothstep(${glslFloat(LAWN_NAIP_RESIDUAL_T_MIN)}, ${glslFloat(LAWN_NAIP_RESIDUAL_T_MIN + LAWN_NAIP_RESIDUAL_HIGH_PASS_SIGMA_METERS)}, uvaLawnT)
+      * (1.0 - smoothstep(${glslFloat(LAWN_NAIP_RESIDUAL_T_MAX - LAWN_NAIP_RESIDUAL_HIGH_PASS_SIGMA_METERS)}, ${glslFloat(LAWN_NAIP_RESIDUAL_T_MAX)}, uvaLawnT))
+      * smoothstep(${glslFloat(LAWN_NAIP_RESIDUAL_L_MIN)}, ${glslFloat(LAWN_NAIP_RESIDUAL_L_MIN + LAWN_NAIP_RESIDUAL_HIGH_PASS_SIGMA_METERS)}, uvaLawnL)
+      * (1.0 - smoothstep(${glslFloat(LAWN_NAIP_RESIDUAL_L_MAX - LAWN_NAIP_RESIDUAL_HIGH_PASS_SIGMA_METERS)}, ${glslFloat(LAWN_NAIP_RESIDUAL_L_MAX)}, uvaLawnL));
+    float uvaLawnNaipResponseMask = uvaLawnMask * uvaLawnNaipBoundaryFade;
+    float uvaLawnNaipGreenness = uvaLawnNaipResidualSample.r * ${glslFloat(LAWN_NAIP_RESIDUAL_GREENNESS_ENVELOPE)} * uvaLawnNaipResponseMask;
+    float uvaLawnNaipVegetatedness = uvaLawnNaipResidualSample.g * (${glslFloat(LAWN_NAIP_RESIDUAL_VEGETATEDNESS_ENVELOPE)} / ${glslFloat(LAWN_NAIP_RESIDUAL_VEGETATEDNESS_REFERENCE_MEDIAN)}) * uvaLawnNaipResponseMask;
+    // The greenness measurement is the mean of log(g/r) and log(g/b). Equal
+    // opposite exponential factors reproduce exactly that measured first-order
+    // chromatic composition change without borrowing luminance from the photo.
+    uvaVegetationColor *= vec3(
+      exp(-uvaLawnNaipGreenness * 0.5),
+      exp(uvaLawnNaipGreenness * 0.5),
+      exp(-uvaLawnNaipGreenness * 0.5)
+    );
+    // NDVI is independent red/NIR vegetatedness evidence rather than another
+    // visible-light ratio. Dividing its absolute residual by the measured
+    // maintained-turf reference median is a unit conversion to relative
+    // vegetatedness departure, not an artistic gain. Apply it only as chroma
+    // preservation/saturation:
+    // positive vegetatedness strengthens the existing turf hue vector and
+    // negative residual weakens it, with no uniform brightness copy.
+    float uvaLawnNaipLuma = max(dot(uvaVegetationColor, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+    uvaVegetationColor = mix(vec3(uvaLawnNaipLuma), uvaVegetationColor, exp(uvaLawnNaipVegetatedness));
+  }
   // Leaf-cluster finish for the exactly owned New Cabell shrub layer. The
   // response uses two independent 3D-position-projected noise scales rather
   // than turf dashes, fades before minification, and preserves the authored
@@ -2867,6 +2923,7 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
     shader.uniforms.uvaCentralPaverAtlasActive = centralPaverTextureActiveUniform();
     shader.uniforms.uvaCurvedBluestonePackedAtlas = { value: curvedBluestonePackedAtlasTexture() };
     shader.uniforms.uvaCurvedBluestoneAtlasActive = curvedBluestoneTextureActiveUniform();
+    shader.uniforms.uvaLawnNaipResidual = { value: lawnNaipResidualTexture() };
     shader.vertexShader = shader.vertexShader
       .replace("#define LAMBERT", "#define LAMBERT\nvarying vec3 vUvaWorldPosition;\nvarying vec3 vUvaWorldNormal;")
       .replace(
@@ -2921,7 +2978,8 @@ export function applyStylizedLighting(material: THREE.MeshLambertMaterial, surfa
         uniform sampler2D uvaCentralPaverPackedAtlas;
         uniform float uvaCentralPaverAtlasActive;
         uniform sampler2D uvaCurvedBluestonePackedAtlas;
-        uniform float uvaCurvedBluestoneAtlasActive;`,
+        uniform float uvaCurvedBluestoneAtlasActive;
+        uniform sampler2D uvaLawnNaipResidual;`,
       )
       .replace(LAMBERT_PARS_INCLUDE, TWO_TONE_LAMBERT_PARS)
       .replace(
