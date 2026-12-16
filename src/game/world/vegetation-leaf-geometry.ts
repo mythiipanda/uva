@@ -418,7 +418,7 @@ export function buildLeafCardCanopyGeometry(options: LeafCanopyGeometryOptions):
       const vertexTone = clamp(cardTone + crownMottle + (corner.v - 0.45) * 0.065, 0.48, 1);
       pushVertex(
         corner.point,
-        crownSurfaceNormalAt(frame, corner.point),
+        foldNormal,
         [
           clamp(vertexTone * (0.97 + card.warmth * 0.32), 0.45, 1),
           clamp(vertexTone * (0.985 + card.warmth), 0.45, 1),

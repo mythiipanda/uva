@@ -254,7 +254,7 @@ describe("instanced leaf-card vegetation", () => {
     texture.dispose();
   });
 
-  it("uses ordered non-billboard leaf cards with volumetric crown normals and bounded detail tiers", () => {
+  it("uses ordered non-billboard leaf cards with authored fold lighting normals and bounded detail tiers", () => {
     const high = buildCanopyGeometry("rounded", "high");
     const medium = buildCanopyGeometry("rounded", "medium");
     expect(geometryTriangles(high)).toBe(CANOPY_TRIANGLE_COUNTS.high);
@@ -361,7 +361,20 @@ describe("instanced leaf-card vegetation", () => {
       const rank = leafMeta.getW(vertex);
       expect(rank).toBeGreaterThanOrEqual(previousRank);
       previousRank = rank;
-      for (let corner = 1; corner < 4; corner += 1) expect(leafMeta.getW(vertex + corner)).toBe(rank);
+      for (let corner = 0; corner < 4; corner += 1) {
+        expect(leafMeta.getW(vertex + corner)).toBe(rank);
+        // Lambert lighting consumes the primary normal attribute. Card corners
+        // deliberately share the authored fold orientation carried by
+        // aLeafNormal (before envelope normal normalization); only the
+        // continuous shell keeps ellipsoidal crown normals.
+        expect(normals.getX(vertex + corner), `card ${card} corner ${corner} fold normal x`).toBeCloseTo(normals.getX(vertex), 8);
+        expect(normals.getY(vertex + corner), `card ${card} corner ${corner} fold normal y`).toBeCloseTo(normals.getY(vertex), 8);
+        expect(normals.getZ(vertex + corner), `card ${card} corner ${corner} fold normal z`).toBeCloseTo(normals.getZ(vertex), 8);
+        const lightingAlignment = normals.getX(vertex + corner) * leafNormals.getX(vertex + corner)
+          + normals.getY(vertex + corner) * leafNormals.getY(vertex + corner)
+          + normals.getZ(vertex + corner) * leafNormals.getZ(vertex + corner);
+        expect(lightingAlignment, `card ${card} corner ${corner} authored-fold alignment`).toBeGreaterThan(0.97);
+      }
     }
     // Folded rim cards intentionally trade perfect ellipsoid-normal alignment
     // for non-billboard depth; the stricter signed outward-winding assertion
