@@ -128,6 +128,13 @@ import {
   physicsFacadeTopProfiles,
   pushPhysicsMeasuredRoofscape,
 } from "./physicsroof-massing";
+import {
+  dellFacadeTopProfiles,
+  dellMeasuredTerminationYAtPoint,
+  dellNominalWallplateLocalY,
+  isDellMeasuredRoofBuilding,
+  pushDellMeasuredRoof,
+} from "./dellroof-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -269,6 +276,35 @@ function appendSinkTrianglesBelowThorntonTermination(
     const profile = useCourtyard ? courtyardProfile! : outerProfile;
     const projection = useCourtyard ? courtyard! : outer;
     const maximumY = profile.heightAtRingDistance(projection.ringDistanceMeters) + 0.08;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
+/** Append complete additive facade/detail triangles only where every vertex is
+ * below the measured Dell wall/roof termination nearest in plan. Whole-triangle
+ * ownership avoids clipping windows/courses into invented partial fragments;
+ * the piecewise encoded wall itself remains continuous to the measured roof. */
+function appendSinkTrianglesBelowDellTermination(
+  target: GeometrySink,
+  source: GeometrySink,
+  buildingId: string,
+  ring: readonly (readonly number[])[],
+  parentPadBaseY: number,
+  terrain: TerrainSampler | undefined,
+): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
+    const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
+    const maximumY = dellMeasuredTerminationYAtPoint(buildingId, ring as readonly [number, number][], [x, z], parentPadBaseY, terrain) + 0.08;
     if (
       (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
       || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
@@ -488,6 +524,10 @@ export function pushBuilding(
   // unroofed interior void. Source plan ownership, collision, openings, and neighbor
   // shells are unchanged; wall emission uses only a disclosed 0.02m collinear consolidation.
   const physicsMeasuredRoof = isPhysicsMeasuredRoofBuilding(building.id);
+  // R5DELLROOF1: the Dell pair's packed hipped straight-skeleton family is a
+  // measured roof-family falsehood. Exactly two LAZ planar surfaces per shell
+  // replace it; plan XY, openings, collision, and neighbors are unchanged.
+  const dellMeasuredRoof = isDellMeasuredRoofBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -545,7 +585,9 @@ export function pushBuilding(
                   ? cornerPairWallplateHeightMeters(building.id)
                   : graduateCourtMassing
                     ? graduateCourtWallplateLocalY(pad.base)
-                    : resolveBuildingHeight(building);
+                    : dellMeasuredRoof
+                      ? dellNominalWallplateLocalY(building.id, pad.base, terrain)
+                      : resolveBuildingHeight(building);
   const thorntonClusterPadBaseY = thorntonMeasuredRoofParent || nestedThorntonPart ? thorntonOuterShellPadBaseY(terrain) : 0;
   // The walltop contract knots are stored in the evidence snapshot's pre-pad
   // datum. Convert them into the live terrain/provenance datum instead of
@@ -569,7 +611,7 @@ export function pushBuilding(
   // turning scan-resolution facade teeth into dozens of unrelated procedural detail
   // triangles while the remapped measured termination retains vertical knots/steps.
   const physicsSimplified = physicsMeasuredRoof ? simplifyRingWithSourceIndices(ring, 0.02) : undefined;
-  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
+  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -641,7 +683,8 @@ export function pushBuilding(
     : undefined;
   const mccormickTopProfiles = mccormickMeasuredRoof ? mccormickFacadeTopProfiles(pad.base, terrain) : undefined;
   const physicsTopProfiles = physicsMeasuredRoof && physicsSimplified ? remapPiecewiseProfilesForSimplifiedRing(physicsFacadeTopProfiles(pad.base, terrain), ring, simple, physicsSimplified.sourceIndices) : undefined;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, mccormickTopProfiles ?? physicsTopProfiles, physicsMeasuredRoof);
+  const dellTopProfiles = dellMeasuredRoof ? dellFacadeTopProfiles(building.id, simple, pad.base, terrain) : undefined;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
   if (thorntonMeasuredRoofParent) {
     // Above the inherited lower envelope, measured closure belongs at the
     // unchanged boundary XY. These strips are the vertical roof-to-wall
@@ -721,8 +764,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -776,13 +819,14 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof ? { skipRoofline: true } : {}),
     };
-    if (wilsonLowerEnvelope || thorntonMeasuredRoofParent) {
+    if (wilsonLowerEnvelope || thorntonMeasuredRoofParent || dellMeasuredRoof) {
       // Wilson's false continuous hip is replaced by the measured lower cap;
       // Thornton's false continuous hip is replaced by the measured LAZ plane
-      // roofscape. Chimneys/vents generated for those removed hip volumes must
-      // not float above the measured ownership. Facade, entrance, wall-course,
+      // roofscape, and the Dell pair's false hips are replaced by measured
+      // two-plane roofs. Chimneys/vents generated for those removed hip volumes
+      // must not float above the measured ownership. Facade, entrance, wall-course,
       // opening, and cornice fragments below the wall-to-roof intersection are
       // preserved complete.
       const lowerDetailSolid = createSink();
@@ -792,6 +836,9 @@ export function pushBuilding(
         const thorntonCourtyardWallTopProfile = holes?.[0] ? createThorntonTerminationProfile(holes[0], "courtyardRing", h, thorntonTerminationVerticalOffset) : undefined;
         appendSinkTrianglesBelowThorntonTermination(solid, lowerDetailSolid, thorntonOuterWallTopProfile, thorntonCourtyardWallTopProfile);
         appendSinkTrianglesBelowThorntonTermination(glazing, lowerDetailGlazing, thorntonOuterWallTopProfile, thorntonCourtyardWallTopProfile);
+      } else if (dellMeasuredRoof) {
+        appendSinkTrianglesBelowDellTermination(solid, lowerDetailSolid, building.id, simple, pad.base, terrain);
+        appendSinkTrianglesBelowDellTermination(glazing, lowerDetailGlazing, building.id, simple, pad.base, terrain);
       } else {
         appendSinkTrianglesBelowY(solid, lowerDetailSolid, h + 0.08);
         appendSinkTrianglesBelowY(glazing, lowerDetailGlazing, h + 0.08);
@@ -853,6 +900,9 @@ export function pushBuilding(
   }
   if (physicsMeasuredRoof) {
     pushPhysicsMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
+  }
+  if (dellMeasuredRoof) {
+    pushDellMeasuredRoof(solid, building.id, simple, pad.base, terrain, ROOF_SLATE);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);

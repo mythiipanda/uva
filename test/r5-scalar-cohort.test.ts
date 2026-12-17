@@ -102,10 +102,10 @@ describe("R5 measured scalar cohort", () => {
     }
   });
 
-  it("does not apply the flat override to the Dell negative-control pair", () => {
+  it("does not apply the scalar flat override to the Dell pair, whose ownership is the separate measured regeometry lane", () => {
     for (const id of ["w44528331", "w44528219"]) {
-      const target = building(id);
-      const { chunks } = pushOne(id);
+      const { chunks, outcomes } = pushOne(id);
+      expect(outcomes, `${id} must not enter the packed straight-skeleton scalar path`).toEqual([]);
       let slopedRoofVertices = 0;
       let maximumY = -Infinity;
       for (const snapshot of chunks.snapshotSinks()) {
@@ -116,8 +116,12 @@ describe("R5 measured scalar cohort", () => {
           if (normalY > 0.05 && normalY < 0.95) slopedRoofVertices += 1;
         }
       }
-      expect(slopedRoofVertices, `${id} keeps its packed pitched emission`).toBeGreaterThan(0);
-      expect(maximumY).toBeGreaterThan(target.height + 2);
+      expect(slopedRoofVertices, `${id} keeps measured sloped two-plane emission rather than a flat proxy`).toBeGreaterThan(0);
+      // Terrainless probes use the NAVD88 fallback origin, so the measured
+      // z174.2-174.7m ridge appears slightly below simulator y=0 rather than
+      // at the falsified packed 9.8/10.2m wallplate plus procedural hip rise.
+      expect(maximumY).toBeGreaterThan(-0.6);
+      expect(maximumY).toBeLessThan(0.1);
     }
   });
 });
