@@ -141,6 +141,11 @@ import {
   isDellMeasuredRoofBuilding,
   pushDellMeasuredRoof,
 } from "./dellroof-massing";
+import {
+  isElsonMeasuredRoofBuilding,
+  elsonFacadeTopProfiles,
+  pushElsonMeasuredRoofscape,
+} from "./elsonroof-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -543,6 +548,13 @@ export function pushBuilding(
   // measured roof-family falsehood. Exactly two LAZ planar surfaces per shell
   // replace it; plan XY, openings, collision, and neighbors are unchanged.
   const dellMeasuredRoof = isDellMeasuredRoofBuilding(building.id);
+  // R5ELSONROOF1: the Elson shell's uniform packed hipped massing is
+  // categorically false spatially against the complete LAZ hybrid roofscape
+  // evidence: low z156.7 flat perimeter/eave field, z157.1 parapet strips,
+  // articulated 24.7-35.7deg steep upper planes, upper flat fragments, and the
+  // measured dense nonplanar raised central cap. Plan XY, facade ownership,
+  // openings, collision, and neighbor shells are unchanged.
+  const elsonMeasuredRoof = isElsonMeasuredRoofBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -633,7 +645,7 @@ export function pushBuilding(
   // The contracted simple flat roofs and the Dell measured shells bind the
   // unchanged OSM shell vertices exactly, including sawteeth. Do not run the
   // ordinary half-metre simplification across their evidence-bearing perimeter.
-  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
+  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
   if (measuredGabledRoofOverride && simple.length !== 4) {
     throw new Error(`Measured gabled override ${building.id} requires the contracted four-edge simplified shell, got ${simple.length}`);
   }
@@ -710,10 +722,46 @@ export function pushBuilding(
     ? createThorntonNestedUpperWallTopProfile(simple, THORNTON_PARENT_MEASURED_FOOTPRINT, THORNTON_PARENT_MEASURED_COURTYARD, h, thorntonTerminationVerticalOffset)
     : undefined;
   const mccormickTopProfiles = mccormickMeasuredRoof ? mccormickFacadeTopProfiles(pad.base, terrain) : undefined;
+  const elsonTopProfiles = elsonMeasuredRoof ? elsonFacadeTopProfiles(pad.base, terrain) : undefined;
+  // R5ELSONROOF1: Elson's measured piecewise termination (locally 3.8-7.7m)
+  // replaces the false packed 15.5m wallplate, so the procedural opening census
+  // for the packed upper stories would float above the measured eaves or punch
+  // holes through the measured roofscape. Openings are ownership-filtered to the
+  // cells fully below the measured termination at their exact along position;
+  // lower measured facade openings are unchanged and no opening is invented.
+  const elsonTerminationFilteredOpeningPlan = (() => {
+    if (!elsonMeasuredRoof || !openingPlan || !elsonTopProfiles) return openingPlan;
+    const topAt = (edgeIndex: number, along: number): number => {
+      const profile = elsonTopProfiles[edgeIndex];
+      if (!profile || profile.length < 2) return h;
+      const clamped = Math.max(0, Math.min(profile[profile.length - 1]!.s, along));
+      for (let nodeIndex = 0; nodeIndex + 1 < profile.length; nodeIndex += 1) {
+        const a = profile[nodeIndex]!;
+        const b = profile[nodeIndex + 1]!;
+        if (clamped <= b.s + 1e-8) {
+          const span = b.s - a.s;
+          if (span <= 1e-8) return b.y;
+          const t = Math.max(0, Math.min(1, (clamped - a.s) / span));
+          return a.y * (1 - t) + b.y * t;
+        }
+      }
+      return profile[profile.length - 1]!.y;
+    };
+    return {
+      ...openingPlan,
+      edges: openingPlan.edges.map((edge) => ({
+        ...edge,
+        openings: edge.openings.filter((opening) => {
+          const termination = topAt(edge.edgeIndex, opening.alongMeters);
+          return opening.centerYMeters + opening.ownershipHeightMeters / 2 <= termination - 0.02;
+        }),
+      })),
+    };
+  })();
   const physicsTopProfiles = physicsMeasuredRoof && physicsSimplified ? remapPiecewiseProfilesForSimplifiedRing(physicsFacadeTopProfiles(pad.base, terrain), ring, simple, physicsSimplified.sourceIndices) : undefined;
   const dellTopProfiles = dellMeasuredRoof ? dellFacadeTopProfiles(building.id, simple, pad.base, terrain) : undefined;
   const measuredFlatTopProfiles = measuredFlatRoofPlane ? measuredFlatRoofWallTopProfiles(building.id, simple, pad.base) : undefined;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, measuredFlatTopProfiles ?? mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, elsonTerminationFilteredOpeningPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, measuredFlatTopProfiles ?? mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles ?? elsonTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
   if (thorntonMeasuredRoofParent) {
     // Above the inherited lower envelope, measured closure belongs at the
     // unchanged boundary XY. These strips are the vertical roof-to-wall
@@ -779,7 +827,7 @@ export function pushBuilding(
     }
   }
   if (terrain && building.kind !== "landmark" && !building.landmarkId && !nestedUnionPart) {
-    const foundationOpeningOwnership = openingPlan?.edges.flatMap((edge) => edge.openings
+    const foundationOpeningOwnership = elsonTerminationFilteredOpeningPlan?.edges.flatMap((edge) => edge.openings
       .filter((opening) => opening.key.includes(":measured-engineering-way:") && opening.representation === "deep-geometric")
       .map((opening) => ({
         edgeIndex: edge.edgeIndex,
@@ -793,8 +841,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof) {
     if (measuredFlatRoofPlane) {
       pushMeasuredFlatRoofPlaneCap(solid, building.id, simple, holes, pad.base, ROOF_SLATE);
     } else {
@@ -842,7 +890,7 @@ export function pushBuilding(
       ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
       ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
       ...(holes && holes.length > 0 ? { holes } : {}),
-      openingPlan,
+      openingPlan: elsonTerminationFilteredOpeningPlan,
       ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
       ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
       ...(engineeringWayOwnershipSpecFor(building.id) ? { skipEntrance: true } : {}),
@@ -852,7 +900,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope || thorntonMeasuredRoofParent || dellMeasuredRoof) {
       // Wilson's false continuous hip is replaced by the measured lower cap;
@@ -886,7 +934,7 @@ export function pushBuilding(
         architectureOptions,
       );
     }
-    pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, openingPlan, terrain);
+    pushEngineeringWayOwnedDetails(solid, glazing, architectureBuilding, simple, h, elsonTerminationFilteredOpeningPlan, terrain);
   }
 
   if (chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || saintPaulMassing || centralParkingMassing || draftsmanMassing || battleMassing || cornerPairMassing) {
@@ -936,6 +984,9 @@ export function pushBuilding(
   }
   if (dellMeasuredRoof) {
     pushDellMeasuredRoof(solid, building.id, simple, pad.base, terrain, ROOF_SLATE);
+  }
+  if (elsonMeasuredRoof) {
+    pushElsonMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
