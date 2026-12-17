@@ -49,7 +49,7 @@ function nearestEdge(position: readonly [number, number], ring: readonly (readon
 }
 
 describe("bounded McCormick Georgian dormitory cohort", () => {
-  it("integrates exactly the three measured dormitory rows and corrects only their typology", () => {
+  it("integrates the original three measured dormitory rows, adds the six R5 scalar rows, and corrects only the original landmark typology", () => {
     for (const id of cohort) {
       const target = building(id);
       expect(target.height).toBeCloseTo(expectedHeights[id], 5);
@@ -58,10 +58,13 @@ describe("bounded McCormick Georgian dormitory cohort", () => {
       for (const flag of [ARCHITECTURE_SOURCE_HEIGHT, ARCHITECTURE_SOURCE_MANUAL, ARCHITECTURE_SOURCE_TYPOLOGY, ARCHITECTURE_SOURCE_ENTRANCE]) expect(flags & flag).not.toBe(0);
       expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(id)).toMatchObject({ confidence: 100, target: "peak", heightMeters: expectedHeights[id] });
     }
-    for (const id of ["w44528229", "w44528738", "w44528235", "w338429291", "w44528657", "w338429400", "w338429292"]) {
-      expect(MEASURED_BUILDING_HEIGHT_BY_ID.has(id)).toBe(false);
+    const r5MeasuredHeights = { w44528229: 13.2, w44528738: 11.0, w44528235: 11.4, w338429291: 11.2, w44528657: 11.6, w338429292: 11.0 } as const;
+    for (const [id, heightMeters] of Object.entries(r5MeasuredHeights)) {
+      expect(MEASURED_BUILDING_HEIGHT_BY_ID.get(id)).toMatchObject({ confidence: 100, target: "peak", heightMeters });
       expect(building(id).architecture?.typology).toBe("small-house");
     }
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.has("w338429400")).toBe(false);
+    expect(building("w338429400").architecture?.typology).toBe("small-house");
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w44528094")?.measuredPeakMeters).toBe(19.62);
   });
 

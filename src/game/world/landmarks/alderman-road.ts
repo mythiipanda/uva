@@ -4,6 +4,7 @@ import { BRICK, BRICK_DARK, CONCRETE, GLASS, ROOF_SLATE, TRIM_WHITE } from "../.
 import type { WorldMaterials } from "../../render/materials";
 import { createSink, pushQuadHex } from "../../render/merge";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
+import { MEASURED_BUILDING_HEIGHT_BY_ID } from "../measured-building-evidence";
 import { buildStraightSkeletonRoof, pushStraightSkeletonRoof } from "../roof-skeleton";
 import {
   facadeEdges,
@@ -495,7 +496,11 @@ export function buildAldermanRoadDistrictLandmark(
       : longestEdge(edges);
     if (!entryEdge) continue;
     const entranceAlong = entrance ? projectAlong(entryEdge, entrance.x, entrance.z) : 0;
-    const height = building.height ?? 16.5;
+    // R5SCALARCOHORT1: Woody's measured row is a scalar wallplate correction
+    // in the same evidence pipeline as ordinary fabric. The custom replacement
+    // hall consumes that datum directly; unmeasured Alderman halls keep their
+    // packed runtime heights exactly unchanged.
+    const height = MEASURED_BUILDING_HEIGHT_BY_ID.get(id)?.heightMeters ?? building.height ?? 16.5;
     const levels = building.levels ?? Math.max(4, Math.round((height - 0.8) / (building.architecture?.floorPitch ?? 3.15)));
     const floorPitch = building.architecture?.floorPitch ?? 3.15;
     const windowWidth = Math.max(1.18, building.architecture?.windowWidth ?? 0.9);

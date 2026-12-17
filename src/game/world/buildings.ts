@@ -405,6 +405,14 @@ function remapPiecewiseProfilesForSimplifiedRing(
   return out;
 }
 
+/**
+ * R5 scalar-contract flat membrane corrections. Only these two measured
+ * horizontal roofplanes are reclassified; the Dell pair and all other packed
+ * pitched shells are deliberate negative controls and must not be added here.
+ */
+export const MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS = ["w44528308", "w44528604"] as const;
+const MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set(MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS);
+
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -497,7 +505,8 @@ export function pushBuilding(
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
   // than clone the record.
-  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing
+  const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id);
+  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing || measuredFlatRoofOverride
     ? new Proxy(building, {
         get(target, property, receiver) {
           if (property === "roof") return "flat";

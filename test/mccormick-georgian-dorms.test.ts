@@ -25,7 +25,7 @@ const EXPECTED_COHORT_IDS = [
   "w338429400",
   "w338429292",
 ] as const;
-const MEASURED_HEIGHT_IDS = new Set(["w338429403", "w44528132", "w44528094"]);
+const MEASURED_HEIGHT_IDS = new Set<string>(EXPECTED_COHORT_IDS.filter((id) => id !== "w338429400"));
 const cohortBuildings = EXPECTED_COHORT_IDS.map((id) => {
   const building = world.buildings.find((candidate) => candidate.id === id);
   if (!building) throw new Error(`missing ${id}`);
@@ -156,9 +156,9 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
       stoneWaterTableCaps: true,
       gableRakeTrimBoards: true,
       pitchedSlateRoofscape: true,
-      measuredWallHeightEvidenceCount: 3,
-      derivedOsmLevelWallHeightCount: 7,
-      wallHeightEvidence: "3-measured-7-derived-osm-levels",
+      measuredWallHeightEvidenceCount: 9,
+      derivedOsmLevelWallHeightCount: 1,
+      wallHeightEvidence: "9-measured-1-derived-osm-levels",
       committedTriangleBudgetMax: 30000,
       unsupportedDormersAndChimneysOmitted: true,
       bayModuleMeters: 2.85,
@@ -177,7 +177,7 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
     expect(evidence).toContain("mccormick-georgian-dorm.v1.json");
     expect(evidence).toContain("Architecture After Jefferson");
     expect(evidence).toContain("Housing & Residence Life");
-    expect(evidence).toContain("other seven wall heights remain derived");
+    expect(evidence).toContain("Metcalf remains derived from packed OSM level/height data as the marginal-evidence negative control");
     materials.dispose();
   });
 
@@ -466,14 +466,14 @@ describe("McCormick Georgian dormitory ten-house cohort landmark", () => {
     const { object } = buildCohort(materials);
     const provenance = object.userData.provenance;
     expect(provenance.measured).toContain("all ten OSM way footprints");
-    expect(provenance.measured).toContain("Kent/Dabney/Hancock only");
-    expect(provenance.derived).toContain("packed OSM level/height wall envelopes");
+    expect(provenance.measured).toContain("Kent/Dabney/Hancock/Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Page");
+    expect(provenance.derived).toContain("packed OSM level/height wall envelope");
     expect(provenance.derived).toContain("paired-courtyard negative space");
-    expect(provenance.inferred).toContain("roof pitch/rise for the seven houses");
+    expect(provenance.inferred).toContain("roof pitch/rise for Metcalf");
     expect(provenance.authoredDesign).toContain("low-poly sash casing");
     const uncertainty = provenance.uncertainty.join(" ");
     expect(uncertainty).toContain("do not measure exact as-built window counts, bay pitch/phase");
-    expect(uncertainty).toContain("seven additional house heights are derived");
+    expect(uncertainty).toContain("Metcalf remains derived from packed OSM level/height data as a marginal-evidence control");
     expect(uncertainty).toContain("no unsupported chimneys, dormers, shutters");
     for (const key of Object.keys(object.userData.features)) {
       if (/dormer|chimney|shutter/i.test(key)) expect(key).toBe("unsupportedDormersAndChimneysOmitted");

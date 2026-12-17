@@ -75,7 +75,7 @@ async function main(): Promise<void> {
     selectionInputWorldSha256: inputWorldSha256,
     inputWorldHashMatchesArtifact: inputWorldSha256 === artifactInputWorldSha256,
     integrationRule:
-      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs, Bice House Brandon measured-height ID, Kent/Dabney/Hancock McCormick Georgian dormitory measured-height IDs, and a bounded central-campus expansion covering Central Grounds/South Lawn academic-service fabric, Monroe Hill portal-slope academic-service fabric, and Corner ordinary fabric; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; courtyard/hole and merged-footprint records rejected; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+      "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs, Bice House Brandon measured-height ID, Kent/Dabney/Hancock McCormick Georgian dormitory measured-height IDs, the explicit R5 eleven-building measured scalar cohort, and a bounded central-campus expansion covering Central Grounds/South Lawn academic-service fabric, Monroe Hill portal-slope academic-service fabric, and Corner ordinary fabric; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; courtyard/hole and merged-footprint records rejected; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
   };
   await atomicWrite(options.outPath, renderMeasuredBuildingEvidenceModule(selection, provenance));
   const report = {
