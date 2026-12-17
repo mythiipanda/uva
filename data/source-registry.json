@@ -415,7 +415,7 @@
       "id": "UVA_MEASURED_BUILDING_EVIDENCE_V1",
       "kind": "derived",
       "publisher": "UVA Simulator offline data pipeline",
-      "product": "Bounded measured-building massing evidence module joined to shipped OSM building identifiers across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, the Corner, the explicit R5 eleven-building scalar cohort, and the explicit R5 Bavaro direct-LAZ measured-gable row",
+      "product": "Bounded measured-building massing evidence module joined to shipped OSM building identifiers across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, the Corner, the explicit R5 eleven-building scalar cohort, and the explicit R5 Bavaro direct-LAZ measured-gable row, and the explicit R5 w44528642 direct-LAZ measured circular flat-roofplate row",
       "endpoints": [],
       "license": {
         "name": "Composite derived evidence; no independent upstream license grant",
@@ -428,11 +428,11 @@
         "Do not alter landmark custom geometry or infer rejection of unmeasured buildings from the absence of evidence."
       ],
       "acquisition": {
-        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 5",
-        "method": "Select confidence-100 use-measured buildings in the bounded Engineering academic/service cohort, explicit Rouss/Cobb/Shumway Commerce IDs, Bice House Brandon, Kent/Dabney/Hancock McCormick Georgian dormitories, the explicit R5 eleven-building scalar cohort, the explicit R5 Bavaro direct-LAZ measured-gable row, and bounded Central Grounds/South Lawn, Monroe Hill portal-slope, and Corner ordinary-fabric cohorts. Reject landmarks, courtyard/hole and merged-footprint records, weak samples, unsupported kinds/roofs, duplicates, and compactness failures; use measured roofplate heights for flat roofs and solve pitched wall heights so wall+procedural-rise matches measured peaks; for the contracted R5 Leake/Astronomy flat membranes and Bavaro measured gable, preserve the exact direct-LAZ pad-registered implementation rows instead of pipeline-native degraded or terrain-inflated tile solver candidates."
+        "version": "sourceArtifactSha256 9bf233ed6926d3d227703f2270930df9597cfe441bd2a47f94510d8e76f3b075; artifactInputWorldSha256 2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93; evidenceVersion 6",
+        "method": "Select confidence-100 use-measured buildings in the bounded Engineering academic/service cohort, explicit Rouss/Cobb/Shumway Commerce IDs, Bice House Brandon, Kent/Dabney/Hancock McCormick Georgian dormitories, the explicit R5 eleven-building scalar cohort, the explicit R5 Bavaro direct-LAZ measured-gable row, the explicit R5 w44528642 direct-LAZ measured circular flat-roofplate row, and bounded Central Grounds/South Lawn, Monroe Hill portal-slope, and Corner ordinary-fabric cohorts. Reject landmarks, courtyard/hole and merged-footprint records, weak samples, unsupported kinds/roofs, duplicates, and compactness failures; use measured roofplate heights for flat roofs and solve pitched wall heights so wall+procedural-rise matches measured peaks; for the contracted R5 Leake/Astronomy flat membranes, Bavaro measured gable, and w44528642 circular flat roofplate, preserve the exact direct-LAZ pad-registered implementation rows instead of pipeline-native degraded or terrain-inflated tile solver candidates."
       },
       "coveredDataLayers": [
-        "measured terrain-pad-relative wall/roofplate heights for 123 bounded buildings across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, the Corner, the explicit R5 scalar cohort, and the explicit R5 Bavaro measured-gable row",
+        "measured terrain-pad-relative wall/roofplate heights for 124 bounded buildings across Engineering, Commerce, Brandon, McCormick, Central Grounds/South Lawn, Monroe Hill, the Corner, the explicit R5 scalar cohort, the explicit R5 Bavaro measured-gable row, and the explicit R5 w44528642 measured circular flat-roofplate row",
         "pitched-roof procedural-rise target measurements",
         "cohort rejection counts and before/after mismatch diagnostics"
       ],
