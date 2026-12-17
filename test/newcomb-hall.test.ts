@@ -73,7 +73,7 @@ function newcombOnlyWorld(): WorldSnapshot {
 
 function buildNewcomb(snapshot: WorldSnapshot = newcombOnlyWorld()): { object: THREE.Object3D; materials: WorldMaterials; result: ReturnType<typeof buildLandmarks> } {
   const materials = createWorldMaterials();
-  const result = buildLandmarks(snapshot, materials);
+  const result = buildLandmarks(snapshot, materials, createTerrainSampler(world.terrain));
   const object = result.group.getObjectByName("landmark-newcomb-hall");
   expect(object).toBeTruthy();
   return { object: object!, materials, result };
@@ -101,20 +101,20 @@ function heightEnvelope(object: THREE.Object3D): { front: number; leftWing: numb
 }
 
 describe("Newcomb Hall landmark reconstruction", () => {
-  it("uses brick-dominant stepped massing, slate roofscape, glazing, and a bounded merged triangle cost", () => {
+  it("uses brick-dominant measured multi-level massing, slate roofscape, glazing, and a bounded merged triangle cost", () => {
     const { object, materials, result } = buildNewcomb();
     expect(result.consumedBuildingIds.has(newcombBuilding.id)).toBe(true);
     expect(meshCount(object)).toBe(2);
 
     const triangles = triangleCount(object);
-    expect(triangles).toBe(3758);
+    expect(triangles).toBe(3255);
 
     const areas = materialAreas(object, materials);
     expect(areas.brick).toBeGreaterThan(areas.lightTrim);
     expect(areas.brick).toBeGreaterThan(areas.glass * 10);
-    expect(areas.lightTrim).toBeGreaterThan(600);
-    expect(areas.darkRoof).toBeGreaterThan(1500);
-    expect(areas.glass).toBeGreaterThan(180);
+    expect(areas.lightTrim).toBeGreaterThan(250);
+    expect(areas.darkRoof).toBeGreaterThan(1000);
+    expect(areas.glass).toBeGreaterThan(40);
 
     expect(object.userData.features).toMatchObject({
       circulationWeightedMainEntrance: true,
@@ -124,12 +124,14 @@ describe("Newcomb Hall landmark reconstruction", () => {
       lowerSashWindows: 38,
       tallDiningWindows: 9,
       rearSashWindows: 34,
-      upperArchedWindows: 3,
-      frontGabledPavilion: true,
-      roofTerraceRailRuns: expect.any(Number),
-      steppedCoreAndWings: true,
+      upperArchedWindows: 0,
+      frontGabledPavilion: false,
+      roofTerraceRailRuns: 0,
+      steppedCoreAndWings: false,
       slatePitchedRoof: true,
-      chimneys: 2,
+      measuredMultiLevelRoofscape: true,
+      measuredOpenNorthernCourtyard: true,
+      chimneys: 0,
       forecourtStonePavers: 108,
       forecourtMortarBeds: 20,
       entranceStairTreads: 9,
@@ -156,11 +158,8 @@ describe("Newcomb Hall landmark reconstruction", () => {
 
     const envelope = heightEnvelope(object);
     expect(envelope.front).toBeLessThan(7.4);
-    expect(envelope.leftWing).toBeGreaterThan(11.4);
-    expect(envelope.leftWing).toBeLessThan(11.8);
-    expect(envelope.rightWing).toBeGreaterThan(11.4);
-    expect(envelope.rightWing).toBeLessThan(11.8);
-    expect(envelope.core).toBeGreaterThan(15.4);
+    expect(envelope.core).toBeGreaterThan(8.0);
+    expect(envelope.leftWing).not.toBe(envelope.rightWing);
     materials.dispose();
   });
 
@@ -224,7 +223,7 @@ describe("Newcomb Hall landmark reconstruction", () => {
     const materials = createWorldMaterials();
     const result = buildLandmarks(newcombOnlyWorld(), materials, sampler);
     const object = result.group.getObjectByName("landmark-newcomb-hall")!;
-    expect(triangleCount(object)).toBe(3950);
+    expect(triangleCount(object)).toBe(3255);
     expect(object.userData.features.forecourtMeasuredStairRailRuns).toBe(2);
     expect(object.userData.features.forecourtMeasuredStairRailElements).toBe(16);
     expect(object.userData.features.forecourtMeasuredStairRailLineIds).toEqual(["w338430115", "w1204007341"]);
@@ -282,7 +281,7 @@ describe("Newcomb Hall landmark reconstruction", () => {
       bounds.union(child.geometry.boundingBox!);
     });
     expect(bounds.min.y).toBeLessThanOrEqual(-1.75);
-    expect(bounds.max.y).toBeGreaterThan(16.5);
+    expect(bounds.max.y).toBeGreaterThan(7.5);
     expect(bounds.max.x - bounds.min.x).toBeGreaterThan(65);
     expect(bounds.max.z - bounds.min.z).toBeGreaterThan(85);
     materials.dispose();

@@ -16,18 +16,18 @@ import { ensureCCW, ringDistance } from "../geo";
 import { measureStairLine, type MeasuredStairRun } from "../steps";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { pushBeamBetween, pushOrientedBox, pushPrism } from "./classical";
+import {
+  newcombFacadeTopProfiles,
+  newcombMeasuredTerminationYAtPoint,
+  pushNewcombMeasuredRoofscape,
+  type NewcombFacadeTopNode,
+} from "../newcombroof-massing";
 
 type Sink = GeometrySink;
 
-const LOWER_HEIGHT = 7.1;
-const CORE_HEIGHT = 13.25;
-const WING_HEIGHT = 10.15;
-const CORE_RISE = 2.2;
-const WING_RISE = 1.45;
 const PORTLAND_STONE = 0xb7b0a4;
 const NEWCOMB_GLASS = 0x5f7f8f;
 const NEWCOMB_GLASS_DARK = 0x314c5a;
-const ROOF_MEMBRANE = 0x3c4148;
 const INSCRIPTION = 0x6c665f;
 const STEP_STONE = 0xbab4a8;
 const STEP_STONE_DARK = 0x77736b;
@@ -37,6 +37,92 @@ const PLAZA_STONE_WARM = 0xa8a094;
 const PLAZA_STONE_COOL = 0x918f88;
 const PLAZA_MORTAR = 0x818079;
 const PORTICO_SHADOW = 0x2e3438;
+
+
+/** Append sink triangles while translating only plan coordinates. Used to move
+ * measured world-shell ownership into this landmark's center-local mesh without
+ * changing its pre-pad vertical datum. */
+function appendSinkPlanOffset(target: Sink, source: Sink, dx: number, dz: number): void {
+  for (let i = 0; i < source.positions.length; i += 3) {
+    target.positions.push((source.positions[i] ?? 0) - dx, source.positions[i + 1] ?? 0, (source.positions[i + 2] ?? 0) - dz);
+  }
+  target.normals.push(...source.normals);
+  target.colors.push(...source.colors);
+  target.triangleCount += source.triangleCount;
+}
+
+/** Append complete additive facade triangles only where all vertices are below
+ * the nearest measured termination. This mirrors the ordinary-building
+ * ownership discipline; partial hand-authored triangles are dropped rather
+ * than clipped into unmeasured microgeometry. */
+function appendSinkTrianglesBelowMeasuredNewcombTermination(
+  target: Sink,
+  source: Sink,
+  ring: readonly Vec2[],
+  profiles: readonly (readonly NewcombFacadeTopNode[])[],
+): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
+    const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
+    const maximumY = newcombMeasuredTerminationYAtPoint(ring as readonly [number, number][], profiles, [x, z]) + 0.08;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
+/** Extrude the unchanged Newcomb perimeter to the measured piecewise wall/roof
+ * termination in pre-pad local Y. Each profile span is a planar vertical quad;
+ * mixed rows therefore remain stepped rather than being averaged to one wallplate. */
+function pushMeasuredNewcombPerimeterWalls(
+  sink: Sink,
+  ring: readonly Vec2[],
+  bottomY: number,
+  profiles: readonly (readonly NewcombFacadeTopNode[])[],
+  hex: number,
+): void {
+  const rgb = colorRGB(hex);
+  // Perimeter planes remain exactly on the unchanged OSM shell. Sky visible
+  // through the northern recess is the measured unroofed courtyard, not a
+  // license to expand the footprint with invented corner returns.
+  for (let edgeIndex = 0; edgeIndex < ring.length; edgeIndex += 1) {
+    const a = ring[edgeIndex]!;
+    const b = ring[(edgeIndex + 1) % ring.length]!;
+    const ex = b[0] - a[0];
+    const ez = b[1] - a[1];
+    const length = Math.hypot(ex, ez);
+    const profile = profiles[edgeIndex];
+    if (length < 1e-6 || !profile || profile.length < 2) continue;
+    const nx = ez / length;
+    const nz = -ex / length;
+    const pointAt = (along: number): Vec2 => [a[0] + (ex * along) / length, a[1] + (ez * along) / length];
+    for (let nodeIndex = 0; nodeIndex + 1 < profile.length; nodeIndex += 1) {
+      const n0 = profile[nodeIndex]!;
+      const n1 = profile[nodeIndex + 1]!;
+      const s0 = Math.max(0, Math.min(length, n0.s));
+      const s1 = Math.max(0, Math.min(length, n1.s));
+      if (s1 - s0 <= 1e-7) continue;
+      const p0 = pointAt(s0);
+      const p1 = pointAt(s1);
+      pushQuad(
+        sink,
+        p0[0], bottomY, p0[1],
+        p0[0], n0.y, p0[1],
+        p1[0], n1.y, p1[1],
+        p1[0], bottomY, p1[1],
+        nx, 0, nz,
+        rgb[0], rgb[1], rgb[2],
+      );
+    }
+  }
+}
 
 interface PlanFrame {
   ux: number;
@@ -518,142 +604,6 @@ function addPerimeterWindows(solid: Sink, glazing: Sink, localRing: readonly Vec
   return stats;
 }
 
-function pushUvBox(sink: Sink, frame: PlanFrame, u: number, v: number, width: number, depth: number, y0: number, y1: number, hex: number): void {
-  const [x, z] = uvToXz(frame, u, v);
-  pushOrientedBox(sink, x, z, frame.ux, frame.uz, width, depth, y0, y1, hex);
-}
-
-function normalize3(x: number, y: number, z: number): [number, number, number] {
-  const length = Math.hypot(x, y, z) || 1;
-  return [x / length, y / length, z / length];
-}
-
-function roofSlopeNormal(frame: PlanFrame, frontSide: boolean, depth: number, rise: number): [number, number, number] {
-  const inward = frontSide ? -1 : 1;
-  const sx = frame.vx * inward * depth * 0.5;
-  const sz = frame.vz * inward * depth * 0.5;
-  let nx = -frame.uz * rise;
-  let ny = frame.uz * sx - frame.ux * sz;
-  let nz = frame.ux * rise;
-  if (ny < 0) {
-    nx = -nx;
-    ny = -ny;
-    nz = -nz;
-  }
-  return normalize3(nx, ny, nz);
-}
-
-function pushUvGableRoof(sink: Sink, frame: PlanFrame, u0: number, v0: number, u1: number, v1: number, baseY: number, rise: number): void {
-  const a = uvToXz(frame, u0, v0);
-  const b = uvToXz(frame, u1, v0);
-  const c = uvToXz(frame, u1, v1);
-  const d = uvToXz(frame, u0, v1);
-  const vm = (v0 + v1) / 2;
-  const r0 = uvToXz(frame, u0, vm);
-  const r1 = uvToXz(frame, u1, vm);
-  const peakY = baseY + rise;
-  const depth = v1 - v0;
-  const rearNormal = roofSlopeNormal(frame, false, depth, rise);
-  const frontNormal = roofSlopeNormal(frame, true, depth, rise);
-  pushQuadFacing(sink, a[0], baseY, a[1], b[0], baseY, b[1], r1[0], peakY, r1[1], r0[0], peakY, r0[1], rearNormal[0], rearNormal[1], rearNormal[2], ROOF_SLATE);
-  pushQuadFacing(sink, d[0], baseY, d[1], c[0], baseY, c[1], r1[0], peakY, r1[1], r0[0], peakY, r0[1], frontNormal[0], frontNormal[1], frontNormal[2], ROOF_SLATE);
-  pushTriFacing(sink, a[0], baseY, a[1], d[0], baseY, d[1], r0[0], peakY, r0[1], -frame.ux, 0, -frame.uz, BRICK);
-  pushTriFacing(sink, b[0], baseY, b[1], c[0], baseY, c[1], r1[0], peakY, r1[1], frame.ux, 0, frame.uz, BRICK);
-  pushUvBox(sink, frame, (u0 + u1) / 2, vm, u1 - u0 + 0.24, 0.32, peakY - 0.03, peakY + 0.15, ROOF_DARK);
-}
-
-function pushUvCrossGableRoof(sink: Sink, frame: PlanFrame, u0: number, v0: number, u1: number, v1: number, baseY: number, rise: number): void {
-  const a = uvToXz(frame, u0, v0);
-  const b = uvToXz(frame, u1, v0);
-  const c = uvToXz(frame, u1, v1);
-  const d = uvToXz(frame, u0, v1);
-  const um = (u0 + u1) / 2;
-  const r0 = uvToXz(frame, um, v0);
-  const r1 = uvToXz(frame, um, v1);
-  const peakY = baseY + rise;
-  pushQuadFacing(sink, a[0], baseY, a[1], d[0], baseY, d[1], r1[0], peakY, r1[1], r0[0], peakY, r0[1], 0, 1, 0, ROOF_SLATE);
-  pushQuadFacing(sink, b[0], baseY, b[1], c[0], baseY, c[1], r1[0], peakY, r1[1], r0[0], peakY, r0[1], 0, 1, 0, ROOF_SLATE);
-  pushTriFacing(sink, a[0], baseY, a[1], b[0], baseY, b[1], r0[0], peakY, r0[1], -frame.vx, 0, -frame.vz, BRICK);
-  pushTriFacing(sink, d[0], baseY, d[1], c[0], baseY, c[1], r1[0], peakY, r1[1], frame.vx, 0, frame.vz, BRICK);
-  pushUvBox(sink, frame, um, (v0 + v1) / 2, 0.32, v1 - v0 + 0.24, peakY - 0.03, peakY + 0.15, ROOF_DARK);
-}
-
-function addSteppedMassing(solid: Sink, plan: PlanModel): { coreU0: number; coreU1: number; coreV0: number; coreV1: number; crossCenterU: number; crossV1: number } {
-  const { minU, maxU, minV } = plan.bounds;
-  const spanU = maxU - minU;
-  const coreU0 = minU + spanU * 0.22;
-  const coreU1 = minU + spanU * 0.72;
-  const coreV0 = minV + 0.12;
-  const coreV1 = plan.entrance.v - 7.25;
-  const coreCenterU = (coreU0 + coreU1) / 2;
-  const coreCenterV = (coreV0 + coreV1) / 2;
-  const coreWidth = coreU1 - coreU0;
-  const coreDepth = coreV1 - coreV0;
-  const coreRing = uvRect(plan.frame, coreU0, coreV0, coreU1, coreV1);
-  pushExtrudedWalls(solid, coreRing, LOWER_HEIGHT - 0.05, CORE_HEIGHT, BRICK);
-  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.42, coreDepth + 0.42, CORE_HEIGHT - 0.31, CORE_HEIGHT - 0.13, PORTLAND_STONE);
-  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.52, coreDepth + 0.52, CORE_HEIGHT - 0.14, CORE_HEIGHT, TRIM_WHITE);
-  pushUvBox(solid, plan.frame, coreCenterU, coreCenterV, coreWidth + 0.56, coreDepth + 0.56, CORE_HEIGHT - 0.035, CORE_HEIGHT + 0.025, ROOF_DARK);
-  pushUvGableRoof(solid, plan.frame, coreU0, coreV0, coreU1, coreV1, CORE_HEIGHT, CORE_RISE);
-
-  const endMasses: Array<[number, number]> = [
-    [minU + 0.55, coreU0 + 0.35],
-    [coreU1 - 0.35, maxU - 0.55],
-  ];
-  for (const [u0, u1] of endMasses) {
-    if (u1 - u0 < 8) continue;
-    const v1 = coreV1 + 0.7;
-    const ring = uvRect(plan.frame, u0, coreV0 + 0.55, u1, v1);
-    pushExtrudedWalls(solid, ring, LOWER_HEIGHT - 0.04, WING_HEIGHT, BRICK);
-    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.34, v1 - coreV0 - 0.55 + 0.34, WING_HEIGHT - 0.27, WING_HEIGHT - 0.11, PORTLAND_STONE);
-    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.43, v1 - coreV0 - 0.55 + 0.43, WING_HEIGHT - 0.12, WING_HEIGHT, TRIM_WHITE);
-    pushUvBox(solid, plan.frame, (u0 + u1) / 2, (coreV0 + 0.55 + v1) / 2, u1 - u0 + 0.47, v1 - coreV0 - 0.55 + 0.47, WING_HEIGHT - 0.03, WING_HEIGHT + 0.025, ROOF_DARK);
-    pushUvGableRoof(solid, plan.frame, u0, coreV0 + 0.55, u1, v1, WING_HEIGHT, WING_RISE);
-  }
-
-  const crossCenterU = plan.entrance.u - 8.4;
-  const crossWidth = 15.8;
-  const crossU0 = crossCenterU - crossWidth / 2;
-  const crossU1 = crossCenterU + crossWidth / 2;
-  const crossV0 = coreV0 + 2.1;
-  const crossV1 = coreV1 + 0.38;
-  const crossHeight = CORE_HEIGHT - 0.45;
-  const crossRing = uvRect(plan.frame, crossU0, crossV0, crossU1, crossV1);
-  pushExtrudedWalls(solid, crossRing, LOWER_HEIGHT - 0.03, crossHeight, BRICK);
-  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.36, crossV1 - crossV0 + 0.36, crossHeight - 0.29, crossHeight - 0.12, PORTLAND_STONE);
-  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.45, crossV1 - crossV0 + 0.45, crossHeight - 0.13, crossHeight, TRIM_WHITE);
-  pushUvBox(solid, plan.frame, crossCenterU, (crossV0 + crossV1) / 2, crossWidth + 0.49, crossV1 - crossV0 + 0.49, crossHeight - 0.032, crossHeight + 0.025, ROOF_DARK);
-  pushUvCrossGableRoof(solid, plan.frame, crossU0, crossV0, crossU1, crossV1, crossHeight, 2.05);
-
-  const chimneyUs = [crossCenterU + 0.8, coreU1 - coreWidth * 0.16];
-  for (const chimneyU of chimneyUs) {
-    const chimneyV = coreV0 + coreDepth * 0.34;
-    pushUvBox(solid, plan.frame, chimneyU, chimneyV, 1.55, 1.05, CORE_HEIGHT + 0.3, CORE_HEIGHT + CORE_RISE + 1.35, BRICK_DARK);
-    pushUvBox(solid, plan.frame, chimneyU, chimneyV, 1.82, 1.28, CORE_HEIGHT + CORE_RISE + 1.32, CORE_HEIGHT + CORE_RISE + 1.55, PORTLAND_STONE);
-  }
-  return { coreU0, coreU1, coreV0, coreV1, crossCenterU, crossV1 };
-}
-
-function addRoofTerraceRails(solid: Sink, localRing: readonly Vec2[], plan: PlanModel): number {
-  let runs = 0;
-  for (const edge of perimeterFrames(localRing)) {
-    if (edge.length < 8) continue;
-    const mid = xzToUv(plan.frame, edge.x, edge.z);
-    const frontness = edge.nx * plan.frame.vx + edge.nz * plan.frame.vz;
-    if (frontness < 0.72 || mid.v > plan.entrance.v + 3.2) continue;
-    const width = edge.length - 0.8;
-    pushFacadeBox(solid, edge, 0, width, 0.075, LOWER_HEIGHT + 0.62, LOWER_HEIGHT + 0.72, -0.34, ROOF_DARK);
-    pushFacadeBox(solid, edge, 0, width, 0.07, LOWER_HEIGHT + 0.98, LOWER_HEIGHT + 1.08, -0.34, ROOF_DARK);
-    const posts = Math.max(2, Math.floor(width / 2.35));
-    for (let i = 0; i <= posts; i += 1) {
-      const along = -width / 2 + (i / posts) * width;
-      pushFacadeBox(solid, edge, along, 0.085, 0.085, LOWER_HEIGHT + 0.04, LOWER_HEIGHT + 1.08, -0.34, ROOF_DARK);
-    }
-    runs += 1;
-  }
-  return runs;
-}
-
 function addEntrancePortal(solid: Sink, glazing: Sink, plan: PlanModel): void {
   const frame = uvFacade(plan.frame, plan.entrance.u, plan.entrance.v + 0.06, true);
 
@@ -703,20 +653,6 @@ function addEntrancePortal(solid: Sink, glazing: Sink, plan: PlanModel): void {
   pushFacadeBox(solid, frame, 0, 10.72, 1.58, 6.7, 6.86, -0.01, ROOF_DARK);
   pushPixelText(solid, frame, "NEWCOMB HALL", 0, 6.08, 1.6, 0.104, INSCRIPTION);
 }
-
-function addUpperArchedWindows(solid: Sink, glazing: Sink, plan: PlanModel, core: { coreU0: number; coreU1: number; coreV0: number; crossCenterU: number; crossV1: number }, stats: FacadeStats): void {
-  const front = uvFacade(plan.frame, core.crossCenterU, core.crossV1 + 0.02, true);
-  pushArchedWindow(solid, glazing, front, 0, 8.02, 3.55, 4.55);
-  stats.archedWindows += 1;
-
-  const centerU = (core.coreU0 + core.coreU1) / 2;
-  const rear = uvFacade(plan.frame, centerU, core.coreV0 - 0.02, false);
-  for (const along of [-11.8, 11.8]) {
-    pushArchedWindow(solid, glazing, rear, along, 8.02, 3.35, 4.55);
-    stats.archedWindows += 1;
-  }
-}
-
 
 interface TerrainContact {
   cx: number;
@@ -1123,17 +1059,28 @@ export function buildNewcombLandmark(
 
   const solid = createSink();
   const glazing = createSink();
-  pushExtrudedWalls(solid, ccwLocal, -skirtDepth, LOWER_HEIGHT, BRICK);
-  pushExtrudedWalls(solid, ccwLocal, -skirtDepth, 0.62, BRICK_DARK, -0.045);
-  pushPolygonCap(solid, ccwLocal, undefined, LOWER_HEIGHT + 0.015, ROOF_MEMBRANE);
+  // The authored scalar/stepped Newcomb massing is replaced by the measured
+  // LAZ roofscape. The perimeter terminates at piecewise measured plane heights;
+  // there is no building-wide membrane slab over the open northern courtyard.
+  const measuredTerminationProfiles = newcombFacadeTopProfiles(pad.base, terrain);
+  pushMeasuredNewcombPerimeterWalls(solid, ccwLocal, -skirtDepth, measuredTerminationProfiles, BRICK);
+  const measuredRoofWorld = createSink();
+  pushNewcombMeasuredRoofscape(measuredRoofWorld, pad.base, terrain, ROOF_SLATE, BRICK);
+  appendSinkPlanOffset(solid, measuredRoofWorld, cx, cz);
 
-  const core = addSteppedMassing(solid, plan);
-  const facadeStats = addPerimeterWindows(solid, glazing, ccwLocal, plan);
-  const terraceRailRuns = addRoofTerraceRails(solid, ccwLocal, plan);
+  // Existing hand-authored lower facade detail is retained only where the
+  // measured termination can physically contain it. Floating upper/core/gable
+  // masses, terrace rails, chimneys, and arched clerestory pieces owned by the
+  // rejected scalar massing are intentionally not re-emitted.
+  const facadeDetailSolid = createSink();
+  const facadeDetailGlazing = createSink();
+  const facadeStats = addPerimeterWindows(facadeDetailSolid, facadeDetailGlazing, ccwLocal, plan);
+  appendSinkTrianglesBelowMeasuredNewcombTermination(solid, facadeDetailSolid, ccwLocal, measuredTerminationProfiles);
+  appendSinkTrianglesBelowMeasuredNewcombTermination(glazing, facadeDetailGlazing, ccwLocal, measuredTerminationProfiles);
+  const terraceRailRuns = 0;
   addEntrancePortal(solid, glazing, plan);
   const terrainWork = addEntranceTerrainWork(solid, plan, { cx, cz, base: pad.base, sampler: terrain });
   const measuredForecourtRails = addMeasuredForecourtStairRails(solid, plan, world, cx, cz, pad.base, terrain);
-  addUpperArchedWindows(solid, glazing, plan, core, facadeStats);
 
   const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
   body.name = "landmark-newcomb-hall-body";
@@ -1156,13 +1103,15 @@ export function buildNewcombLandmark(
     tallDiningWindows: facadeStats.tallWindows,
     rearSashWindows: facadeStats.rearWindows,
     upperArchedWindows: facadeStats.archedWindows,
-    frontArchedWindows: 1,
-    rearArchedWindows: 2,
-    steppedCoreAndWings: true,
-    frontGabledPavilion: true,
+    frontArchedWindows: 0,
+    rearArchedWindows: 0,
+    steppedCoreAndWings: false,
+    frontGabledPavilion: false,
     roofTerraceRailRuns: terraceRailRuns,
     slatePitchedRoof: true,
-    chimneys: 2,
+    measuredMultiLevelRoofscape: true,
+    measuredOpenNorthernCourtyard: true,
+    chimneys: 0,
     forecourtStonePavers: terrainWork.paverCount,
     forecourtMortarBeds: terrainWork.mortarBeds,
     forecourtEdgeSegments: terrainWork.edgeSegments,
