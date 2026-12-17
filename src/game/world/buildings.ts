@@ -455,6 +455,15 @@ function remapPiecewiseProfilesForSimplifiedRing(
 export const MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS = ["w44528308", "w44528604"] as const;
 const MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set(MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS);
 
+/**
+ * R5BAVAROROOF1 measured roof-family correction. Bavaro's dense replicated
+ * LAZ planes are two opposed gable slopes across the short axis; only this
+ * shell is reclassified at emission time. The packed world record, collision
+ * ownership, adjacent w341556544, and all unrelated roof IDs remain unchanged.
+ */
+export const MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_BUILDING_IDS = ["w240441117"] as const;
+const MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set(MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_BUILDING_IDS);
+
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -553,10 +562,11 @@ export function pushBuilding(
   // than clone the record.
   const measuredFlatRoofPlane = measuredFlatRoofPlaneFor(building.id);
   const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id) || measuredFlatRoofPlane !== undefined;
-  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing || measuredFlatRoofOverride
+  const measuredGabledRoofOverride = MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id);
+  const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing || measuredFlatRoofOverride || measuredGabledRoofOverride
     ? new Proxy(building, {
         get(target, property, receiver) {
-          if (property === "roof") return "flat";
+          if (property === "roof") return measuredGabledRoofOverride ? "gabled" : "flat";
           return Reflect.get(target, property, receiver);
         },
       })
@@ -624,6 +634,9 @@ export function pushBuilding(
   // unchanged OSM shell vertices exactly, including sawteeth. Do not run the
   // ordinary half-metre simplification across their evidence-bearing perimeter.
   const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
+  if (measuredGabledRoofOverride && simple.length !== 4) {
+    throw new Error(`Measured gabled override ${building.id} requires the contracted four-edge simplified shell, got ${simple.length}`);
+  }
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -985,9 +998,27 @@ export function pushBuilding(
     if (emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom") {
       pushHipRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, ROOF_DARK);
     } else if (emissionBuilding.roof === "gabled") {
-      pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, emissionBuilding.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK);
+      pushGableRoof(solid, roofRing, roofBaseY, roofRise, ROOF_SLATE, emissionBuilding.material === "brick" ? BRICK : TRIM_WHITE, ROOF_DARK, measuredGabledRoofOverride);
     }
     if (roofOutcome) roofOutcome.triangles = solid.triangleCount - roofStart;
+    if (!roofOutcome && measuredGabledRoofOverride) {
+      // The contract licenses the ordinary four-edge gable family, not a
+      // straight-skeleton hip fallback. Report that narrow emission explicitly
+      // so audits can distinguish it from both skeleton roofs and silent legacy
+      // emission; pitch/maxDistance stay zero because no skeleton solver ran.
+      roofOutcome = {
+        roof: emissionBuilding.roof as BuildingRoofOutcome["roof"],
+        method: "legacy-simple",
+        holeCount,
+        holesPreserved: false,
+        skeletonAttempts: 0,
+        triangles: solid.triangleCount - roofStart,
+        pitch: 0,
+        rise,
+        maxDistance: 0,
+        measuredEvidence: MEASURED_BUILDING_HEIGHT_BY_ID.has(building.id),
+      };
+    }
   }
   if (lawnRangeEvidence) {
     if (!pitched) throw new Error(`Lawn connector ${building.id} chimney census requires pitched connector roof geometry`);

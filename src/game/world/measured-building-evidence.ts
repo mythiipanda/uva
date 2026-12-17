@@ -14,8 +14,8 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
   "artifactInputWorldSha256": "2dc94b1103c9a15b7a6b4311b15109abc3a26d102de1a411aa838fa19af66a93",
   "selectionInputWorldSha256": "013c00057242bb4d66e1592402a119fea192e2e57a988466a4543f2b29b306d5",
   "inputWorldHashMatchesArtifact": false,
-  "integrationRule": "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs, Bice House Brandon measured-height ID, Kent/Dabney/Hancock McCormick Georgian dormitory measured-height IDs, the explicit R5 eleven-building measured scalar cohort, and a bounded central-campus expansion covering Central Grounds/South Lawn academic-service fabric, Monroe Hill portal-slope academic-service fabric, and Corner ordinary fabric; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; courtyard/hole and merged-footprint records rejected; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
-  "evidenceVersion": 4,
+  "integrationRule": "bounded Engineering academic/service cohort plus explicit Rouss/Cobb/Shumway Commerce measured-height IDs, Bice House Brandon measured-height ID, Kent/Dabney/Hancock McCormick Georgian dormitory measured-height IDs, the explicit R5 eleven-building measured scalar cohort, the explicit R5 Bavaro direct-LAZ measured-gable row, and a bounded central-campus expansion covering Central Grounds/South Lawn academic-service fabric, Monroe Hill portal-slope academic-service fabric, and Corner ordinary fabric; use-measured confidence-100 records only; Robertson and terrace/roofplate-ambiguous Brandon complex massing excluded; courtyard/hole and merged-footprint records rejected; compactness, sample, flat-roofplate, duplicate-footprint, and landmark gates",
+  "evidenceVersion": 5,
   "cohortBounds": {
     "minX": -780,
     "maxX": -330,
@@ -111,6 +111,16 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
     "rowConsumptionNote": "flat rows are exact implementation overrides because their binding direct-LAZ/pad-registered datum deliberately differs from the pipeline-native pitched solver candidates",
     "localValidationArtifactSha256": "caa33c733992e51c8e0ea7f6f5554e9c34de5b03f60b7bd76b4e99681bafe5de",
     "localValidationNote": "the two-tile R5 validation artifact regenerates all eleven binding rows exactly; its 128-row validation-only selection was not broadened into production, and top-level canonical error metrics remain labeled to the original 111-row canonical artifact selection"
+  },
+  "r5BavaroGableCohort": {
+    "lane": "r5bavaroroof1-v1-20261217a",
+    "measuredBuildingIds": [
+      "w240441117"
+    ],
+    "bindingContract": ".artifacts/orchestrate/uva/r5batchev0/r5bavaroroof1-contract.json",
+    "datumRule": "direct LAZ-to-production-pad registration; the scalar wallplate is local height above the live recomputed production pad, while the two-tile nDSM scalar is corroboration only because terrain slope inflates it",
+    "roofFormRule": "only w240441117 receives the targeted measured-gabled emission override; worldpack/collision input and adjacent w341556544 remain unchanged",
+    "evidenceClosure": "both opposed 25.2-25.3deg major planes reproduce in seed/noise replicates and independent planarity crossvalidation; exact occupied-cell ownership closes 100% of roofed 0.5m cells within 0.5m"
   },
   "centralCampusCohort": {
     "lane": "central-measured-building-massing-expansion-v1-20261206a",
@@ -381,7 +391,7 @@ export const MEASURED_BUILDING_EVIDENCE_PROVENANCE = {
   "measuredInputCount": 3925,
   "useMeasuredInputCount": 3284,
   "boundedCandidateCount": 207,
-  "integratedBuildingCount": 122,
+  "integratedBuildingCount": 123,
   "rejectionSummary": {
     "outsideCohort": 3077,
     "notUseMeasured": 0,
@@ -415,6 +425,7 @@ export const MEASURED_BUILDING_HEIGHT_EVIDENCE: readonly MeasuredBuildingHeightE
   {"buildingId":"w153041024","heightMeters":19.9,"target":"peak","confidence":100,"measuredRoofMeters":23.69,"measuredPeakMeters":25.42,"proceduralRiseMeters":5.5,"compactnessMeters":7.48},
   {"buildingId":"w153041025","heightMeters":15.5,"target":"peak","confidence":100,"measuredRoofMeters":20.16,"measuredPeakMeters":20.98,"proceduralRiseMeters":5.5,"compactnessMeters":3.56},
   {"buildingId":"w240399781","heightMeters":8.7,"target":"peak","confidence":100,"measuredRoofMeters":11.29,"measuredPeakMeters":12.64,"proceduralRiseMeters":3.91,"compactnessMeters":4.5},
+  {"buildingId":"w240441117","heightMeters":17.2,"target":"peak","confidence":100,"measuredRoofMeters":21.73,"measuredPeakMeters":22.72,"proceduralRiseMeters":5.5,"compactnessMeters":4.5},
   {"buildingId":"w253736694","heightMeters":5.3,"target":"roofplate","confidence":100,"measuredRoofMeters":5.35,"measuredPeakMeters":7.04,"proceduralRiseMeters":0,"compactnessMeters":3.14},
   {"buildingId":"w253736695","heightMeters":12.5,"target":"peak","confidence":100,"measuredRoofMeters":16.92,"measuredPeakMeters":18.02,"proceduralRiseMeters":5.5,"compactnessMeters":4.3},
   {"buildingId":"w253736696","heightMeters":17.7,"target":"roofplate","confidence":100,"measuredRoofMeters":17.7,"measuredPeakMeters":18.89,"proceduralRiseMeters":0,"compactnessMeters":4.62},
