@@ -18,6 +18,8 @@ import {
   ENGINEERING_COHORT_BOUNDS,
   MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS,
   MEASURED_HEIGHT_COMPACTNESS_LIMIT_M,
+  R5_SCALAR_EXACT_IMPLEMENTATION_ROWS,
+  R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS,
   MONROE_HILL_COHORT_BOUNDS,
   proceduralRoofRise,
   selectMeasuredBuildingEvidence,
@@ -95,9 +97,27 @@ describe("measured building evidence selection", () => {
     expect(selection.errorMetrics.count).toBe(1);
   });
 
+  it("regenerates the two direct-LAZ R5 flat rows exactly even when canonical tile rows are boundary-degraded", () => {
+    expect(R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS).toEqual([
+      "w44528364", "w44528229", "w338429292", "w44528738", "w44528657", "w338429291", "w44528235", "w44528308", "w44528604", "w153041024", "w44528746",
+    ]);
+    const world: WorldSnapshot = emptyWorldSnapshot();
+    world.buildings.push(building("w44528308", -1120, -50), building("w44528604", -1050, 0));
+    const selection = selectMeasuredBuildingEvidence({
+      artifactVersion: 1,
+      deterministic: true,
+      buildings: [
+        record("w44528308", { confidence: 97, quantiles: { q10: 4, q50: 6, q98: 7.5 }, estimatedHeights: { roofMeters: 6.6, peakMeters: 6.7 } }),
+        record("w44528604", { confidence: 98, quantiles: { q10: 5, q50: 7, q98: 8.2 }, estimatedHeights: { roofMeters: 7.3, peakMeters: 7.7 } }),
+      ],
+    } as never, world);
+    expect(selection.entries).toEqual([R5_SCALAR_EXACT_IMPLEMENTATION_ROWS.w44528308, R5_SCALAR_EXACT_IMPLEMENTATION_ROWS.w44528604]);
+    expect(selection.entries.every((entry) => entry.confidence === 100 && entry.target === "roofplate" && entry.proceduralRiseMeters === 0)).toBe(true);
+  });
+
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(111);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(111);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(122);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(122);
     const centralIds = new Set<string>(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);

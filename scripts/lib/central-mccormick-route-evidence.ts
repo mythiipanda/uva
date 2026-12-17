@@ -355,7 +355,7 @@ export const CENTRAL_MCCORMICK_ROUTE_EVIDENCE: {
     { id: "frontage-evidence", status: "dependency", notes: "public/court/service/party/back edge roles and entrance assignment for all ten houses" },
     { id: "facade-shader-material-repair", status: "active-external-owner", notes: "final acceptance blocked while striping/speckle/bare-dark-hole defects remain unresolved" },
     { id: "selective-depth-ordinary-fabric", status: "external/conditional", notes: "relevant only if expansion uses shared architecture systems; do not overlap ownership" },
-    { id: "measured-building-evidence-freshness", status: "dependency", notes: "current seven-house heights are inference/packed values, not validated measurements" },
+    { id: "measured-building-evidence-freshness", status: "dependency", notes: "R5 measured evidence now covers nine cohort houses; only Metcalf remains a derived OSM-level height control" },
     { id: "vertical-link-terrain-evidence", status: "dependency", notes: "stairs, steep footways, retaining/terrace edges, bridge decks, and collision must agree" },
     { id: "central-southlawn-connective-fabric", status: "active-external-owner", notes: "do not duplicate or conflict" },
   ],

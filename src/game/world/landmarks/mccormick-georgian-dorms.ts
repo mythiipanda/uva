@@ -134,6 +134,11 @@ export interface MccormickFenestrationInput {
   entrances: readonly MccormickFenestrationEntranceInput[];
   padBase: number;
   wallHeightMeters: number;
+  /** Packed OSM level/height envelope used only to bound the conservative
+   * inferred floor-row census. Pipeline-native scalar solver heights are not
+   * raw architectural storey evidence on these sloped pads, so a measured massing
+   * correction must not by itself invent an additional row of windows. */
+  rowInferenceWallHeightMeters: number;
   wallHeightProvenance: "measured" | "derived-osm-levels";
 }
 
@@ -734,7 +739,7 @@ export function planMccormickFenestration(
   const rowCenterYs: number[] = [];
   for (let row = 0; row < 3; row += 1) {
     const centerY = input.padBase + 2.3 + row * 3.05;
-    if (centerY + height / 2 <= input.padBase + input.wallHeightMeters - 0.72 + 1e-7) {
+    if (centerY + height / 2 <= input.padBase + input.rowInferenceWallHeightMeters - 0.72 + 1e-7) {
       rowCenterYs.push(centerY);
     }
   }
@@ -1765,6 +1770,7 @@ function makePlan(
     })),
     padBase: pad.base,
     wallHeightMeters: measuredWallHeight,
+    rowInferenceWallHeightMeters: building.height,
     wallHeightProvenance,
   }, terrain);
   return plan;
@@ -1874,7 +1880,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     wallHeightMeters: plan.measuredWallHeight,
     wallHeightProvenance: plan.wallHeightProvenance,
     // Compatibility field for existing diagnostics; consult wallHeightProvenance
-    // before treating it as measured evidence for the seven derived-height houses.
+    // before treating it as measured evidence for Metcalf, the one derived-height control house.
     measuredWallHeightMeters: plan.measuredWallHeight,
     modeledRoofPeakY: plan.roofPeakY,
     footprintVertices: plan.ring.length,
@@ -1948,13 +1954,13 @@ export function buildMcCormickGeorgianDormCohortLandmark(
       terrainFollowingFoundations: terrain !== undefined,
       measuredWallHeightEvidenceCount: measuredHeightCount,
       derivedOsmLevelWallHeightCount: derivedHeightCount,
-      wallHeightEvidence: "3-measured-7-derived-osm-levels",
+      wallHeightEvidence: "9-measured-1-derived-osm-levels",
       committedTriangleBudgetMax: 30000,
       unsupportedDormersAndChimneysOmitted: true,
     },
     [
       "OpenStreetMap ways 338429403, 44528132, 44528094, 44528657, 44528229, 44528738, 44528235, 338429291, 338429400, and 338429292 — measured Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, Metcalf, and Page dormitory footprints, dormitory/residential identities, brick material tags, gabled roof tags, and 21 preserved entrance-node positions; OpenStreetMap footway ways 311357281, 311357282, 311357286, 311357289, 311357295, 338429404, 341713441 supply measured courtyard path centerline vertices reused only as narrow overlay alignment",
-      "in-repo measured building height evidence — confidence-100 measured wall-height envelopes only for Kent 10.8 m, Dabney 11.2 m, and Hancock 14.1 m; measured q98 peaks bound but do not invent additional roof detail; the other seven wall heights remain derived from packed OSM level/height data rather than lidar measurements",
+      "in-repo measured building height evidence — confidence-100 measured wall-height envelopes for Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, and Page; measured q98 peaks bound but do not invent additional roof detail; Metcalf remains derived from packed OSM level/height data as the marginal-evidence negative control",
       "data/evidence/facade-entrance/mccormick-georgian-dorm.v1.json — ten-house facade/entrance evidence pack preserving all 21 exact OSM entrance anchors and deliberately omitting unsupported exact bay counts, portico dimensions, shutters, dormers, downspouts, lettering, and rear microdetail",
       "University of Virginia Library, Architecture After Jefferson — McCormick Road Dormitories and Munford Hall, 1946-1951, and The McCormick Road Dormitories Quadrangle, 1949: Eggers and Higgins paired-courtyard dormitory group with restrained Georgian Revival character",
       "University of Virginia Housing & Residence Life, McCormick Road Hall-Style page — current house names and exterior photographs corroborating red brick walls, repetitive light-trimmed punched windows, light eave/gable trim, dark pitched roofs, and restrained entrance surrounds",
@@ -1962,9 +1968,9 @@ export function buildMcCormickGeorgianDormCohortLandmark(
     {
       evidenceQuality: "measured-osm-footprints-and-entrances; mixed-measured-and-derived-wall-heights; official-qualitative-dormitory-evidence; facade-rhythm-derived-not-dimensioned",
       provenance: {
-        measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock only, measured terrain pads, and exact vertices from the retained OSM courtyard footway centerlines used for overlay alignment",
-        derived: "packed OSM level/height wall envelopes for Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Metcalf/Page, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, logical rhythm-run reconstruction only across exact entrance-anchor splits in near-collinear OSM fragments, terrain-exposed basement-light eligibility, terrain skirt depth, terrain-following overlay elevations sampled from the production support surface, and cohort-scale paired-courtyard negative space",
-        inferred: "roof pitch/rise for the seven houses without measured height evidence, the evidence-bounded 2.85 m nominal bay module with a 2.75-3.10 m inference range, repetitive punched sash limited to at most three principal rows, one simplified tall upper stair opening in each geometrically supportable grade/raised entrance bay, stone-framed raised-basement window cues only where sampled exterior grade exposes their sills, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence, and a restrained primary/secondary courtyard paving-width hierarchy bounded inside the measured two-metre footway class",
+        measured: "all ten OSM way footprints, all 21 OSM entrance-node positions, brick/dormitory/gabled-roof tags, confidence-100 in-repo measured wall-height evidence for Kent/Dabney/Hancock/Lefevre/Bonnycastle/Echols/Emmet/Humphreys/Page, measured terrain pads, and exact vertices from the retained OSM courtyard footway centerlines used for overlay alignment",
+        derived: "the packed OSM level/height wall envelope for Metcalf, per-building facade-edge orientation, exact shared party-wall suppression for the four abutting house pairs, roof skeletons, entrance edge assignment without XY clamping, logical rhythm-run reconstruction only across exact entrance-anchor splits in near-collinear OSM fragments, terrain-exposed basement-light eligibility, terrain skirt depth, terrain-following overlay elevations sampled from the production support surface, and cohort-scale paired-courtyard negative space",
+        inferred: "roof pitch/rise for Metcalf, the one house without measured height evidence, the evidence-bounded 2.85 m nominal bay module with a 2.75-3.10 m inference range, repetitive punched sash limited to at most three principal rows, one simplified tall upper stair opening in each geometrically supportable grade/raised entrance bay, stone-framed raised-basement window cues only where sampled exterior grade exposes their sills, restrained recessed-entrance surround language with inferred roughly 0.1 m sash/entrance reveal separation, splayed masonry shadow returns, sloping stone sill noses, projecting pilaster/entablature depth and shadow separation, pale eave/gable rake trim, eave soffit/fascia and stone water-table bearing surfaces, simplified gable-end cues from the OSM gabled-roof tag and official qualitative exterior evidence, and a restrained primary/secondary courtyard paving-width hierarchy bounded inside the measured two-metre footway class",
         authoredDesign: "low-poly sash casing and horizontal meeting rail, entrance transom/stoop geometry and terrain-adaptive threshold resolution, trim projections, material color modulation, roof eave overhang, the simplified rectangular tall-stair opening profile, warm mineral paving color modulation, flush apron edging, mulch-colored foundation beds, sparse clipped evergreen masses, and two low grounded seat edges",
         courtyardGroundscape: {
           overlayConstruction: "terrain-sampled thin horizontal replacement-finish crusts inside the two merged landmark material meshes, keyed above the existing terrain-draped 78 mm footway finish without changing collision/support elevations; vertical planting/seat elements are sparse, embedded at grade, and outside measured walking centerlines",
@@ -1982,7 +1988,7 @@ export function buildMcCormickGeorgianDormCohortLandmark(
           "official evidence and the 1949 rendering support repetitive punched windows, three principal rows, and entrance-plus-tall-stair organization qualitatively, but do not measure exact as-built window counts, bay pitch/phase relative to entrances, window size, muntin count, service variation, or floor count; the 2.85 m nominal module is a bounded inference within 2.75-3.10 m rather than a measured dimension",
           "entrance nodes are preserved as exact plan anchors at inserted, nearly collinear OSM wall vertices; entrance surrounds are centered on the nearest production facade edge without XY clamping, so the anchor displacement is limited to floating-point noise rather than a surveyed door width/level claim",
           "the preserved OSM entrance nodes do not carry level metadata; on sloped terrain the generator therefore records grade, raised, or lower-level treatments and stair rises as bounded local resolutions rather than claiming surveyed door elevations",
-          "measured evidence supplies wall-height envelopes only for Kent, Dabney, and Hancock; the seven additional house heights are derived from packed OSM level/height data, complex-footprint roof rise remains capped or inferred by the repository roof solver, and exact ridge/valley geometry plus measured q98 peaks are not claimed as measured reconstruction",
+          "measured evidence supplies wall-height envelopes and q98 peak targets for Kent, Dabney, Hancock, Lefevre, Bonnycastle, Echols, Emmet, Humphreys, and Page; Metcalf remains derived from packed OSM level/height data as a marginal-evidence control, complex-footprint skeleton form remains derived by the repository roof solver, and exact ridge/valley geometry is not claimed as measured reconstruction",
           "the exact mixture of gabled and hipped roof returns is uncertain on these bent footprints; vertical end cues communicate the OSM gabled-roof evidence while the straight skeleton resolves valleys conservatively",
           "Hancock's OSM two-level tag conflicts with its measured tall roof envelope, so the cohort-wide three-row inference is exposed rather than treating either source as an exact floor census",
           "Bonnycastle's low 7.5 m packed wall envelope conflicts with the cohort-wide three-row inference; only the rows that fit are emitted and the conflict is recorded rather than compressing floors, drawing through the roof, or claiming an exact two-story as-built house",

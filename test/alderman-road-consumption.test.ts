@@ -6,7 +6,7 @@ import { createCollisionSystem } from "../src/game/world/collision";
 import { buildLandmarks } from "../src/game/world/landmarks";
 import { facadeEdges, nearestEdge, longestEdge, type FacadeEdge } from "../src/game/world/landmarks/fabric";
 import { ALDERMAN_ROAD_NEW_DORM_BUILDING_IDS } from "../src/game/world/landmarks/alderman-road";
-import { createTerrainSampler } from "../src/game/world/terrain-sampler";
+import { createTerrainSampler, measureTerrainPad } from "../src/game/world/terrain-sampler";
 import type { WorldSnapshot } from "../src/types/world";
 
 const world = worldJson as unknown as WorldSnapshot;
@@ -143,6 +143,28 @@ describe("Alderman Road measured-footprint consumption", () => {
     expect(alderman.userData.features.measuredFootprintPrimaryMassing).toBe(true);
     expect(alderman.userData.features.measuredFootprintEdgeCount).toBe(134);
     expect(alderman.userData.features.gibbonsHeightMeters).toBe(12.9);
+  });
+
+  it("uses Woody's measured R5 scalar wallplate rather than the packed 16.5 m envelope", () => {
+    const { alderman, terrain } = fixture();
+    const { solidMesh } = mergedSolidAndGlass(alderman);
+    const building = world.buildings.find((candidate) => candidate.id === "w44528364")!;
+    const pad = measureTerrainPad(terrain, building.footprint);
+    const expectedWallplateY = pad.base + 11.2;
+    const positions = solidMesh.geometry.getAttribute("position");
+    let wallplateVertices = 0;
+    for (let index = 0; index < positions.count; index += 1) {
+      const x = positions.getX(index);
+      const y = positions.getY(index);
+      const z = positions.getZ(index);
+      if (Math.abs(y - expectedWallplateY) > 0.035) continue;
+      if (facadeEdges(building.footprint).some((edge) => {
+        const local = distanceAlongAndOffset(edge, x, z);
+        return Math.abs(local.offset) < 0.04 && Math.abs(local.along) < edge.length / 2 + 0.04;
+      })) wallplateVertices += 1;
+    }
+    expect(wallplateVertices).toBeGreaterThan(0);
+    expect(building.height).toBeCloseTo(16.5, 5);
   });
 
   it("has no positive-area coplanar duplicate facade quads within 20 mm on measured footprint edges", () => {
