@@ -501,6 +501,21 @@ const MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set
 export const MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_BUILDING_IDS = ["w240441117"] as const;
 const MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set(MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_BUILDING_IDS);
 
+/**
+ * R5W44528642ROOF1 measured roof-family correction. The unnamed circular
+ * academic tower's dense replicated LAZ evidence is one broad horizontal
+ * roofplate (center z172.437m NAVD88, slope 0.088deg) with walltop/eave
+ * closure around 100% of the circular shell boundary, not the packed hipped
+ * shell roughly 14.4m lower. Only this shell is reclassified at emission time
+ * so the ordinary polygon flat cap owns the full circular shell at the
+ * measured scalar wallplate. The packed world record, collision ownership, and
+ * all unrelated roof IDs remain unchanged; no dome, cone, or invented seam is
+ * emitted, and the 0.27m central cap plane is explicitly outside this narrow
+ * scalar correction.
+ */
+export const MEASURED_CIRCULAR_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS = ["w44528642"] as const;
+const MEASURED_CIRCULAR_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET: ReadonlySet<string> = new Set(MEASURED_CIRCULAR_FLAT_ROOF_EMISSION_OVERRIDE_BUILDING_IDS);
+
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -611,7 +626,7 @@ export function pushBuilding(
   // the worker path, so the single-building roof override must proxy rather
   // than clone the record.
   const measuredFlatRoofPlane = measuredFlatRoofPlaneFor(building.id);
-  const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id) || measuredFlatRoofPlane !== undefined;
+  const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id) || MEASURED_CIRCULAR_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id) || measuredFlatRoofPlane !== undefined;
   const measuredGabledRoofOverride = MEASURED_GABLED_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id);
   const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing || measuredFlatRoofOverride || measuredGabledRoofOverride
     ? new Proxy(building, {

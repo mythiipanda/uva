@@ -116,8 +116,8 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(123);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(123);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(124);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(124);
     const centralIds = new Set<string>(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);

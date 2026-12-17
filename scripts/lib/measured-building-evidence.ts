@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 
-export const MEASURED_BUILDING_EVIDENCE_VERSION = 5;
+export const MEASURED_BUILDING_EVIDENCE_VERSION = 6;
 export const ENGINEERING_COHORT_BOUNDS = {
   minX: -780,
   maxX: -330,
@@ -80,6 +80,19 @@ export const R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS = [
 ] as const;
 export const R5_BAVARO_EXACT_IMPLEMENTATION_ROWS: Readonly<Record<string, MeasuredBuildingHeightEvidence>> = {
   w240441117: { buildingId: "w240441117", heightMeters: 17.2, target: "peak", confidence: 100, measuredRoofMeters: 21.73, measuredPeakMeters: 22.72, proceduralRiseMeters: 5.5, compactnessMeters: 4.5 },
+};
+/**
+ * Binding R5W44528642ROOF1 direct-LAZ row for the unnamed circular academic
+ * tower. This is not a pipeline-native nDSM-q98 solver candidate: the batch
+ * contract registers the dense replicated horizontal roofplane directly to
+ * the live production terrain pad and licenses only the scalar wallplate
+ * correction plus targeted flat emission override.
+ */
+export const R5_W44528642_MEASURED_HEIGHT_BUILDING_IDS = [
+  "w44528642",
+] as const;
+export const R5_W44528642_EXACT_IMPLEMENTATION_ROWS: Readonly<Record<string, MeasuredBuildingHeightEvidence>> = {
+  w44528642: { buildingId: "w44528642", heightMeters: 27.0, target: "roofplate", confidence: 100, measuredRoofMeters: 27.04, measuredPeakMeters: 27.31, proceduralRiseMeters: 0, compactnessMeters: 0.47 },
 };
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
 export const CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 6;
@@ -267,7 +280,8 @@ function priorMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: 
     (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
-    (R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
+    (R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (R5_W44528642_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
   );
 }
 
@@ -298,6 +312,10 @@ function r5ScalarMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
 
 function r5BavaroMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
   return (R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
+}
+
+function r5W44528642MeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
+  return (R5_W44528642_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
 }
 
 function brandonCohortRecord(record: ArtifactBuildingRecord): boolean {
@@ -473,7 +491,8 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
     }
     const r5Scalar = r5ScalarMeasuredHeightRecord(record);
     const r5Bavaro = r5BavaroMeasuredHeightRecord(record);
-    const r5ExactImplementationRow = R5_SCALAR_EXACT_IMPLEMENTATION_ROWS[record.id] ?? R5_BAVARO_EXACT_IMPLEMENTATION_ROWS[record.id];
+    const r5W44528642 = r5W44528642MeasuredHeightRecord(record);
+    const r5ExactImplementationRow = R5_SCALAR_EXACT_IMPLEMENTATION_ROWS[record.id] ?? R5_BAVARO_EXACT_IMPLEMENTATION_ROWS[record.id] ?? R5_W44528642_EXACT_IMPLEMENTATION_ROWS[record.id];
     // Leake/Astronomy canonical tile rows can be boundary-degraded; Bavaro's
     // two-tile nDSM scalar is terrain-slope-inflated. Their binding confidence-100
     // evidence is the supplemental direct-LAZ measurement. Only those exact rows
@@ -490,7 +509,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
     const supportedKind =
       record.kind === "academic" ||
       record.kind === "service" ||
-      ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record) || r5Scalar || r5Bavaro) && record.kind === "residential") ||
+      ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record) || r5Scalar || r5Bavaro || r5W44528642) && record.kind === "residential") ||
       (centralCohort === "corner-ordinary-fabric" && (record.kind === "residential" || record.kind === "commercial" || record.kind === "other"));
     if (!supportedKind) {
       reject("unsupportedKind", centralCohort);
@@ -662,6 +681,15 @@ export function renderMeasuredBuildingEvidenceModule(
       datumRule: "direct LAZ-to-production-pad registration; the scalar wallplate is local height above the live recomputed production pad, while the two-tile nDSM scalar is corroboration only because terrain slope inflates it",
       roofFormRule: "only w240441117 receives the targeted measured-gabled emission override; worldpack/collision input and adjacent w341556544 remain unchanged",
       evidenceClosure: "both opposed 25.2-25.3deg major planes reproduce in seed/noise replicates and independent planarity crossvalidation; exact occupied-cell ownership closes 100% of roofed 0.5m cells within 0.5m",
+    },
+    r5w44528642FlatCohort: {
+      lane: "r5w44528642roof1-v1-20261217a",
+      measuredBuildingIds: [...R5_W44528642_MEASURED_HEIGHT_BUILDING_IDS],
+      flatRoofplateOverrideBuildingIds: [...R5_W44528642_MEASURED_HEIGHT_BUILDING_IDS],
+      bindingContract: ".artifacts/orchestrate/uva/r5batchev0/r5w44528642roof1-contract.json",
+      datumRule: "direct LAZ-to-production-pad registration; the scalar wallplate is local height above the live recomputed production pad, while the two-tile nDSM scalar is corroboration only",
+      roofFormRule: "only w44528642 receives the targeted measured flat-roof emission override; the packed world record, collision ownership, and all unrelated roof IDs remain unchanged; no dome, cone, or invented seam is emitted",
+      evidenceClosure: "the broad horizontal roofplate plane reproduces in seed/noise replicates and independent planarity crossvalidation; exact occupied-cell ownership closes 100% of roofed 0.5m cells within 0.5m and plane-corrected walltop evidence covers 100% of the circular shell boundary",
     },
     centralCampusCohort: {
       lane: "central-measured-building-massing-expansion-v1-20261206a",
