@@ -21,6 +21,19 @@ const RAIL_DARK = 0x252b2d;
 const RECESS_DARK = 0x171d20;
 const BRICK_SCREEN_SHADOW = 0x4f261f;
 
+const CLEMONS_MEASURED_NAVD88 = {
+  highRoof: 175.84,
+  upperTerrace: 171.46,
+  middleTerrace: 167.6,
+  lowerTerrace: 163.93,
+} as const;
+const CLEMONS_FIRST_TERRACE_RISER_V_M = 62.5;
+const CLEMONS_SECOND_TERRACE_RISER_V_M = 69.5;
+// Current worldpack vertical registration fallback used only by deterministic
+// no-terrain geometry tests; production derives the datum live below.
+const CLEMONS_FALLBACK_OUTER_ORIGIN_NAVD88 = 174.90011597;
+const CLEMONS_FALLBACK_PAD_BASE_Y = -9.52936667;
+
 interface ClemonsFrame {
   ux: number;
   uz: number;
@@ -217,7 +230,7 @@ function addMainFacade(
     pushPanel(glazing, facade, along, entryY + 3.18, 0.72, 0.42, 0.06, GLASS, 0.72);
   }
 
-  pushPanel(solid, facade, 0, highRoofY - 0.18, facade.length - 1.0, 0.18, 0.07, TRIM_WHITE, 0.9);
+  pushPanel(solid, facade, 0, highRoofY + 0.145, facade.length - 1.0, 0.18, 0.07, TRIM_WHITE, 0.9);
 }
 
 function addOuterRibbons(
@@ -317,37 +330,6 @@ function addTerraceInnerFaceAndSteps(
   }
 }
 
-function addRoofscape(
-  solid: Sink,
-  frame: ClemonsFrame,
-  minU: number,
-  minV: number,
-  maxU: number,
-  entryV: number,
-  highRoofY: number,
-): void {
-  const roofCenterU = (minU + maxU) / 2;
-  const roofCenterV = (minV + entryV) / 2;
-  const lengthU = maxU - minU;
-  const depthV = entryV - minV;
-  for (const [fu, fv, w, d, h] of [
-    [-0.28, -0.18, 2.2, 1.5, 0.42],
-    [0.31, 0.18, 1.6, 1.25, 0.34],
-  ] as const) {
-    pushUvBox(
-      solid,
-      frame,
-      roofCenterU + fu * lengthU,
-      roofCenterV + fv * depthV,
-      w,
-      d,
-      highRoofY,
-      highRoofY + h,
-      BRICK_DARK,
-    );
-  }
-}
-
 export function buildClemonsLibraryLandmark(
   group: THREE.Group,
   position: readonly [number, number],
@@ -362,14 +344,23 @@ export function buildClemonsLibraryLandmark(
   const pad = terrain && building ? measureTerrainPad(terrain, building.footprint) : { base: 0, min: 0, max: 0, skirtDepth: 5.8 };
   const skirtDepth = Math.max(4.8, pad.skirtDepth);
 
-  const highSideGradeLocal = terrain ? terrain.sampleHeight(-231.4, -83.1) - pad.base : 6.0;
-  const entryY = highSideGradeLocal + 0.06;
-  const highRoofY = entryY + 4.32;
-  const floorPitch = 3.24;
+  const massingPadBase = terrain ? pad.base : CLEMONS_FALLBACK_PAD_BASE_Y;
+  const outerOriginElevationMetersNavd88 = terrain?.terrain?.provenance?.verticalAlignment?.outerOriginElevationMeters ?? CLEMONS_FALLBACK_OUTER_ORIGIN_NAVD88;
+  const padDatumAbsoluteMetersNavd88 = outerOriginElevationMetersNavd88 + massingPadBase;
+  const measuredPrePadY = (absoluteZNavd88: number): number => absoluteZNavd88 - padDatumAbsoluteMetersNavd88;
+
+  const highSideGradeLocal = terrain ? terrain.sampleHeight(-231.4, -83.1) - pad.base : 6.00487;
+  const highRoofY = measuredPrePadY(CLEMONS_MEASURED_NAVD88.highRoof);
+  const upperTerraceY = measuredPrePadY(CLEMONS_MEASURED_NAVD88.upperTerrace);
+  const middleTerraceY = measuredPrePadY(CLEMONS_MEASURED_NAVD88.middleTerrace);
+  const lowerTerraceY = measuredPrePadY(CLEMONS_MEASURED_NAVD88.lowerTerrace);
+  const entryY = upperTerraceY;
+  const firstTerraceRiserV = minV + CLEMONS_FIRST_TERRACE_RISER_V_M;
+  const secondTerraceRiserV = minV + CLEMONS_SECOND_TERRACE_RISER_V_M;
   const levels = [
-    { v0: entryV, v1: entryV + (maxV - entryV) * 0.28, y: entryY },
-    { v0: entryV + (maxV - entryV) * 0.28, v1: entryV + (maxV - entryV) * 0.64, y: entryY - floorPitch },
-    { v0: entryV + (maxV - entryV) * 0.64, v1: maxV - 0.12, y: entryY - floorPitch * 2 },
+    { v0: entryV, v1: firstTerraceRiserV, y: upperTerraceY },
+    { v0: firstTerraceRiserV, v1: secondTerraceRiserV, y: middleTerraceY },
+    { v0: secondTerraceRiserV, v1: maxV - 0.12, y: lowerTerraceY },
   ];
 
   const solid = createSink();
@@ -385,13 +376,12 @@ export function buildClemonsLibraryLandmark(
     maxU - 0.16,
     entryV,
     -skirtDepth,
-    highRoofY - 0.34,
+    highRoofY - 0.015,
     BRICK,
     ROOF_PALE,
   );
-  addParapet(solid, frame, minU + 0.12, minV + 0.12, maxU - 0.12, entryV + 0.02, highRoofY - 0.32, 0.34, BRICK_DARK);
-  addParapet(solid, frame, minU + 0.04, minV + 0.04, maxU - 0.04, entryV + 0.06, highRoofY - 0.02, 0.1, TRIM_WHITE);
-  addRoofscape(solid, frame, minU, minV, maxU, entryV, highRoofY);
+  addParapet(solid, frame, minU + 0.12, minV + 0.12, maxU - 0.12, entryV + 0.02, highRoofY - 0.05, 0.18, BRICK_DARK);
+  addParapet(solid, frame, minU + 0.04, minV + 0.04, maxU - 0.04, entryV + 0.06, highRoofY + 0.1, 0.08, TRIM_WHITE);
 
   for (const level of levels) {
     pushUvMass(
@@ -402,7 +392,7 @@ export function buildClemonsLibraryLandmark(
       maxU - 0.14,
       level.v1,
       -skirtDepth,
-      level.y - 0.16,
+      level.y - 0.015,
       BRICK,
       TERRACE_PAVING,
     );
@@ -442,11 +432,12 @@ export function buildClemonsLibraryLandmark(
       brickScreenRelief: true,
       shannonConnectorPortalZone: true,
       freestandingShannonBridgeInvented: false,
-      roofMechanicalCurbs: 2,
+      roofMechanicalCurbs: 0,
+      measuredCompactRoofCurbSupportsOmitted: 2,
       measuredFacade: false,
       measuredMassingDecomposition: true,
       lidarComplexRowInterpretedAsTerracedHillside: true,
-      uncertainty: "lidar-confidence-75-complex-large-or-merged-footprint",
+      uncertainty: "measured-lidar-massing-with-unresolved-stair-planter-railing-skylight-microgeometry",
     },
     [
       "https://commons.wikimedia.org/wiki/Category:Libraries_(University_of_Virginia) — Clemons Library.JPG: entrance terrace, brick mass, long clerestory ribbon, patterned brick band, pale coping, Aviator plaza context",
@@ -454,25 +445,27 @@ export function buildClemonsLibraryLandmark(
       "https://library.virginia.edu/locations/clemons — entrance/fourth floor and first-through-fourth-floor program evidence",
       "https://static.lib.virginia.edu/files/renovation-documents/180912-Alderman-B_G-Slides.pdf — west-side enlargement and access-to-Clemons views showing Aviator Plaza, mews, second/third-floor terraces, horizontal ribbons, and Shannon adjacency",
       "https://library.virginia.edu/tours/shannon/second — second-floor interior connector from Shannon toward Clemons",
-      "USGS 3DEP VA_Central_D24 local lidar row supplied with lane — confidence 75 complex large-or-merged-footprint; q50 4.647/q80 9.815/q98 11.909/max 15.148 m interpreted as terrain/terrace-dependent height rather than one scalar eave height",
+      "USGS 3DEP VA_Central_D24 LAZ tile 17SQC180120 sha256:3716a8892596000786318e64718cc520a0853f40f6f968a674fb92f0abfe4752 — measured flat high roof z175.84m NAVD88 and open terrace plateaus z171.46/167.60/163.93m",
+      "r5clemonsev0 measured layout evidence — high roof confined to the southwest bar; terrace riser centers at v62.5m and v69.5m in the production UV frame",
     ],
     {
-      evidenceQuality: "measured-osm-footprint-lidar-constrained-massing-curated-public-visual-evidence-inferred-detail",
+      evidenceQuality: "measured-osm-footprint-lidar-measured-roof-terrace-massing-curated-public-visual-evidence-inferred-detail",
       provenance: {
         measured: [
           "OSM way/44528141 concave footprint and entrance node location",
           "world terrain high-side grade near entrance and downhill relief",
-          "lidar quantile spread supplied with the lane",
+          "LAZ-measured horizontal surfaces z175.84/171.46/167.60/163.93m NAVD88",
+          "LAZ-measured terrace riser centers v62.5m and v69.5m in the production frame",
         ],
         derived: [
           "rotated L-shaped massing frame from longest footprint edge",
           "constant flat upper roof plane producing larger exposed height downhill",
-          "three terrace levels spaced by an inferred floor pitch",
+          "NAVD88 absolute surface heights converted into pre-pad local heights using the live terrain pad registration",
         ],
         inferred: [
           "ribbon-window placement and floor-to-floor pitch",
           "connector portal zone on the Shannon/mews face",
-          "quiet roof mechanical curb count and placement",
+          "small rooftop curb exact footprints omitted because the measured supports are sparse and do not resolve their full architectural extents",
           "two utilitarian terrace-access stair run locations",
         ],
         authoredDesign: [
@@ -480,10 +473,20 @@ export function buildClemonsLibraryLandmark(
           "parapet/railing thicknesses and terrace paving color hierarchy",
         ],
         uncertainty: [
-          "the lidar row is complex and flagged large-or-merged-footprint, so no single measured building height is claimed",
+          "exact stair, planter, railing, skylight-strip, and facade microgeometry remain below this massing revision's evidence resolution",
           "the exact interior connector is not visible enough to justify a freestanding bridge; only the Clemons-side portal zone is represented",
         ],
-        lidar: { confidence: 75, q50: 4.647, q80: 9.815, q98: 11.909, max: 15.148 },
+        lidar: {
+          sourceTile: "USGS_LPC_VA_Central_D24_17SQC180120.laz",
+          sha256: "3716a8892596000786318e64718cc520a0853f40f6f968a674fb92f0abfe4752",
+          measuredNavd88: CLEMONS_MEASURED_NAVD88,
+          terraceRiserCentersFromFrameMinV: [CLEMONS_FIRST_TERRACE_RISER_V_M, CLEMONS_SECOND_TERRACE_RISER_V_M],
+          measuredDrops: {
+            highRoofMinusUpperTerrace: CLEMONS_MEASURED_NAVD88.highRoof - CLEMONS_MEASURED_NAVD88.upperTerrace,
+            upperMinusMiddleTerrace: CLEMONS_MEASURED_NAVD88.upperTerrace - CLEMONS_MEASURED_NAVD88.middleTerrace,
+            middleMinusLowerTerrace: CLEMONS_MEASURED_NAVD88.middleTerrace - CLEMONS_MEASURED_NAVD88.lowerTerrace,
+          },
+        },
         terrainFit: {
           padBase: pad.base,
           padMin: pad.min,
@@ -492,7 +495,23 @@ export function buildClemonsLibraryLandmark(
           highSideGradeLocal,
           entryY,
           highRoofY,
-          floorPitch,
+          upperTerraceY,
+          middleTerraceY,
+          lowerTerraceY,
+          firstTerraceRiserV,
+          secondTerraceRiserV,
+          entryV,
+          minV,
+          maxV,
+          massingPadBase,
+          outerOriginElevationMetersNavd88,
+          padDatumAbsoluteMetersNavd88,
+          measuredAbsoluteNavd88: {
+            highRoof: padDatumAbsoluteMetersNavd88 + highRoofY,
+            upperTerrace: padDatumAbsoluteMetersNavd88 + upperTerraceY,
+            middleTerrace: padDatumAbsoluteMetersNavd88 + middleTerraceY,
+            lowerTerrace: padDatumAbsoluteMetersNavd88 + lowerTerraceY,
+          },
         },
       },
       includeTriangleBudget: true,
