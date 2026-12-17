@@ -2,10 +2,18 @@ import type * as THREE from "three";
 import type { Vec2, WorldBuilding } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, GLASS, ROOF_SLATE, STONE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
-import { createSink } from "../../render/merge";
+import { createSink, pushQuadHex } from "../../render/merge";
 import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
 import { ensureCCW } from "../geo";
-import { buildStraightSkeletonRoof, pushStraightSkeletonRoof } from "../roof-skeleton";
+import {
+  MONROE_PROVENANCE_FALLBACK_PAD_BASE_Y,
+  MONROE_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y,
+  createMonroeTerminationProfile,
+  monroeOuterOriginElevationMeters,
+  pushMonroeInternalRoofWalls,
+  pushMonroeMeasuredRoofscape,
+  type MonroeWallTopProfile,
+} from "../monroe-measured-roof";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import {
   finishLandmark,
@@ -425,6 +433,51 @@ function northFacadeURange(frame: MonroeFrame, ring: readonly Vec2[], extents: U
   return [extents.minU + 17.2, extents.maxU - 16.1];
 }
 
+/** Emit one vertical shell/courtyard wall whose top follows the measured piecewise
+ * roof-termination profile. The ring XY and inset semantics are identical to the prior
+ * uniform extrusion; only the previously false scalar wallplate is replaced. */
+function pushMonroeProfiledWalls(
+  sink: Sink,
+  outline: readonly Vec2[],
+  y0: number,
+  profile: MonroeWallTopProfile,
+  hex: number,
+  inset = 0,
+): void {
+  const ring = ensureCCW(outline);
+  for (let edgeIndex = 0; edgeIndex < ring.length; edgeIndex += 1) {
+    const a = ring[edgeIndex]!;
+    const c = ring[(edgeIndex + 1) % ring.length]!;
+    const ex = c[0] - a[0];
+    const ez = c[1] - a[1];
+    const length = Math.hypot(ex, ez);
+    if (length < 1e-6) continue;
+    const nx = ez / length;
+    const nz = -ex / length;
+    const stops = [0, ...profile.breakpointsForEdge(edgeIndex), 1];
+    for (let index = 0; index + 1 < stops.length; index += 1) {
+      const t0 = stops[index]!;
+      const t1 = stops[index + 1]!;
+      if (t1 - t0 < 1e-7) continue;
+      const x0 = a[0] + ex * t0 - nx * inset;
+      const z0 = a[1] + ez * t0 - nz * inset;
+      const x1 = a[0] + ex * t1 - nx * inset;
+      const z1 = a[1] + ez * t1 - nz * inset;
+      const top0 = Math.max(y0 + 0.02, profile.heightAtEdge(edgeIndex, t0));
+      const top1 = Math.max(y0 + 0.02, profile.heightAtEdge(edgeIndex, t1));
+      pushQuadHex(
+        sink,
+        [x0, y0, z0],
+        [x0, top0, z0],
+        [x1, top1, z1],
+        [x1, y0, z1],
+        [nx, 0, nz],
+        hex,
+      );
+    }
+  }
+}
+
 export function buildJamesMonroeHallLandmark(
   group: THREE.Group,
   position: readonly [number, number],
@@ -441,27 +494,32 @@ export function buildJamesMonroeHallLandmark(
   const extents = uvExtents(frame, localOuter);
   const pad = terrain && building ? measureTerrainPad(terrain, building.footprint) : { base: 0, min: 0, max: 0, skirtDepth: 4.8 };
   const skirtDepth = Math.max(4.8, pad.skirtDepth);
+  // This remains only the nominal photographic facade-detail datum. It is no
+  // longer a wallplate or roof ownership height.
   const wallY = 10.8;
+  const outerOriginElevation = monroeOuterOriginElevationMeters(terrain);
+  const measuredPadBase = terrain ? pad.base : MONROE_PROVENANCE_FALLBACK_PAD_BASE_Y;
+  const terminationVerticalOffset = MONROE_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y - (outerOriginElevation + measuredPadBase);
+  const outerTermination = createMonroeTerminationProfile(localOuter, "outerShell", cx, cz, Infinity, terminationVerticalOffset);
+  const courtyardTermination = holes.length > 0
+    ? createMonroeTerminationProfile(holes[0]!, "courtyardRing", cx, cz, Infinity, terminationVerticalOffset)
+    : undefined;
 
   const solid = createSink();
   const glazing = createSink();
-  pushExtrudedWalls(solid, localOuter, -skirtDepth, wallY, BRICK, -0.025);
-  for (const hole of holes) pushExtrudedWalls(solid, hole, -skirtDepth, wallY, BRICK_DARK, 0.018);
-
-  const skeleton = buildStraightSkeletonRoof({
-    buildingId: building?.id ?? "r4167951",
-    outline: localOuter,
-    ...(holes.length > 0 ? { holes } : {}),
-    wallHeight: wallY,
-    overhang: 0.34,
-  });
-  let skeletonRoof = false;
-  if (skeleton.model) {
-    skeletonRoof = pushStraightSkeletonRoof(solid, skeleton.model, wallY, ROOF_SLATE) > 0;
+  pushMonroeProfiledWalls(solid, localOuter, -skirtDepth, outerTermination, BRICK, -0.025);
+  for (const hole of holes) {
+    if (!courtyardTermination) continue;
+    pushMonroeProfiledWalls(solid, hole, -skirtDepth, courtyardTermination, BRICK_DARK, 0.018);
   }
-  if (!skeletonRoof) pushPolygonCap(solid, localOuter, holes, wallY + 0.02, ROOF_SLATE);
+
+  const measuredRoofTriangles = pushMonroeMeasuredRoofscape(solid, cx, cz, measuredPadBase, outerOriginElevation, ROOF_SLATE);
+  const measuredInternalTransitionTriangles = pushMonroeInternalRoofWalls(solid, cx, cz, measuredPadBase, outerOriginElevation, BRICK_DARK);
 
   const [northU0, northU1] = northFacadeURange(frame, localOuter, extents);
+  // Facade/fenestration ownership is outside this narrow roof lane. Keep the
+  // inherited photographic detail intact rather than clipping or redesigning it;
+  // the cost ceiling is instead met by evidence-bounded roof closure.
   addFacadeWindows(solid, glazing, frame, extents, localOuter, northU0, northU1, wallY);
 
   finishLandmark(
@@ -486,12 +544,19 @@ export function buildJamesMonroeHallLandmark(
       latticeTransomSuggested: true,
       raisedWaterTable: true,
       continuousClassicalEntablature: true,
-      hippedSlateRoofscape: skeletonRoof,
-      straightSkeletonRoof: skeletonRoof,
+      hippedSlateRoofscape: true,
+      straightSkeletonRoof: false,
+      uniformSkeletonRoofSuppressedForShell: true,
+      measuredLidarRoofscape: true,
+      measuredRoofPlaneCount: 32,
+      measuredRoofFaceTriangles: measuredRoofTriangles,
+      measuredInternalRoofTransitionTriangles: measuredInternalTransitionTriangles,
+      piecewiseMeasuredWalltopTermination: true,
+      courtyardLowRoofsPreserved: true,
       sideElevationsSelectivelyFenestrated: true,
       balfourAdditionMassingIntegrated: true,
       measuredHeightEvidence: true,
-      uncertainty: "window rhythm, cornice depth, balcony lattice, entrance joinery, and roof pitch are simplified from photographs; no measured elevation drawings or lidar roof-plane decomposition were available",
+      uncertainty: "window rhythm, cornice depth, balcony lattice, entrance joinery, occluded vertical-wall XY, membrane seams, gutters, rooftop equipment, and sparse lidar fragments 28/29/30 remain uncertain; facade detail is inherited photographic simplification outside this roof lane and may intersect measured roof ownership where the prior facade datum was too high",
     },
     [
       "OpenStreetMap relation/4167951 — measured multipolygon footprint with outer way/44528193, inner courtyard way/44528373, brick material, hipped roof role, 15.7 m height tag, and McCormick Road address",
@@ -504,18 +569,22 @@ export function buildJamesMonroeHallLandmark(
       "McIntire School centennial/addition history and UVA Board of Visitors facility records — Balfour Addition dating and integration context used only for massing interpretation, not as dimensional evidence",
     ],
     {
-      evidenceQuality: "measured-osm-multipolygon-and-height-plus-multiple-photographic-elevations; facade-detail-derived-not-dimensioned",
+      evidenceQuality: "measured-osm-multipolygon-and-height-plus-complete-lidar-roof-plane-segmentation; facade-detail-derived-not-dimensioned",
       provenance: {
-        measured: "OSM relation footprint/courtyard ring, material=brick, roof=hipped, height=15.7, main-entrance node tags, terrain pad",
-        derived: "facade frame, courtyard-centered north/south composition, side-facade orientation, and roof massing from measured footprint",
+        measured: "OSM relation footprint/courtyard ring, material=brick, roof=hipped, height=15.7, main-entrance node tags, terrain pad, R5MONROEEV0 32-plane LAZ roofscape and piecewise walltop termination",
+        derived: "deterministic measured plane arrangement clipped to unchanged shell/courtyard ownership, live terrain/provenance vertical registration, and measured wall-backed vertical transitions",
         inferred: "two principal raised stories above a water table, broad white entablature, sash rhythm, and integrated addition massing",
-        authoredDesign: "low-poly simplification of columns, balcony lattice, transom lattice, sash muntins, entrance surround, cornice projection, and selective side windows",
+        authoredDesign: "low-poly simplification of columns, balcony lattice, transom lattice, sash muntins, entrance surround, cornice projection, and selective side windows; no facade redesign in this roof lane",
         terrainFit: {
           padBase: pad.base,
           padMin: pad.min,
           padMax: pad.max,
           skirtDepth,
-          wallTopY: wallY,
+          nominalFacadeDetailDatumY: wallY,
+          measuredOuterWalltopMinY: outerTermination.minimumY,
+          measuredOuterWalltopMaxY: outerTermination.maximumY,
+          measuredCourtyardWalltopMinY: courtyardTermination?.minimumY ?? null,
+          measuredCourtyardWalltopMaxY: courtyardTermination?.maximumY ?? null,
           nominalRoofPeakUpperBound: building?.height ?? 15.7,
         },
       },
