@@ -1,9 +1,10 @@
-import type { WorldBuilding } from "@/types/world";
+import earcut from "earcut";
+import type { Vec2, WorldBuilding } from "@/types/world";
 import { BRICK, BRICK_DARK, ROOF_DARK, ROOF_SLATE, TRIM_WHITE } from "../materials/palette";
 import { createSink, type GeometrySink } from "../render/merge";
 import type { ChunkBuilder } from "./chunks";
 import { pushGableRoof, pushHipRoof, pushPolygonCap } from "./extrude";
-import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing } from "./geo";
+import { ensureCCW, hashString, outsetRing, polygonCentroid, simplifyRing, stripClosing } from "./geo";
 import {
   computeSelectiveDepthWallTriangulation,
   geometricOpeningGridPhase,
@@ -122,6 +123,11 @@ import {
   mccormickFacadeTopProfiles,
   pushMcCormickMeasuredRoofscape,
 } from "./mccormickroof-massing";
+import {
+  isPhysicsMeasuredRoofBuilding,
+  physicsFacadeTopProfiles,
+  pushPhysicsMeasuredRoofscape,
+} from "./physicsroof-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -336,6 +342,69 @@ function pushLawnRangeChimneys(
   }
 }
 
+function simplifyRingWithSourceIndices(points: readonly Vec2[], epsilon: number): { points: Vec2[]; sourceIndices: number[] } {
+  const open = stripClosing(points).map((p) => [p[0]!, p[1]!] as Vec2);
+  if (open.length <= 4 || epsilon <= 0) return { points: open, sourceIndices: open.map((_, i) => i) };
+  const simplified = simplifyRing(open, epsilon);
+  const sourceByKey = new Map<string, number>();
+  for (let i = 0; i < open.length; i += 1) sourceByKey.set(`${open[i]![0]!.toFixed(9)},${open[i]![1]!.toFixed(9)}`, i);
+  const sourceIndices = simplified.map((p) => sourceByKey.get(`${p[0]!.toFixed(9)},${p[1]!.toFixed(9)}`) ?? -1);
+  if (sourceIndices.some((i) => i < 0)) return { points: open, sourceIndices: open.map((_, i) => i) };
+  return { points: simplified.map((p) => [p[0]!, p[1]!] as Vec2), sourceIndices };
+}
+
+/** Reindex piecewise termination profiles after topology-preserving collinear
+ * simplification. Original along-edge distances are concatenated over each merged
+ * chain and scaled onto the simplified chord; the 0.02m XY tolerance is far below
+ * the 0.5m LAZ ownership cell while vertical knots/steps remain ordered. */
+function remapPiecewiseProfilesForSimplifiedRing(
+  profiles: readonly (readonly PiecewiseWallTopNode[])[],
+  originalRing: readonly Vec2[],
+  simplifiedRing: readonly Vec2[],
+  sourceIndices: readonly number[],
+): readonly (readonly PiecewiseWallTopNode[])[] {
+  const count = simplifiedRing.length;
+  const originalCount = originalRing.length;
+  const out: PiecewiseWallTopNode[][] = [];
+  for (let edge = 0; edge < count; edge += 1) {
+    const start = sourceIndices[edge]!;
+    const end = sourceIndices[(edge + 1) % count]!;
+    const chain: number[] = [];
+    for (let original = start; ; original = (original + 1) % originalCount) {
+      chain.push(original);
+      if ((original + 1) % originalCount === end) break;
+      if (chain.length > originalCount) return profiles;
+    }
+    const lengths = chain.map((original) => {
+      const a = originalRing[original]!;
+      const b = originalRing[(original + 1) % originalCount]!;
+      return Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!);
+    });
+    const chainLength = lengths.reduce((sum, value) => sum + value, 0);
+    const a = simplifiedRing[edge]!;
+    const b = simplifiedRing[(edge + 1) % count]!;
+    const simpleLength = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!);
+    const scale = chainLength > 1e-9 ? simpleLength / chainLength : 1;
+    const merged: PiecewiseWallTopNode[] = [];
+    let chainS = 0;
+    for (let part = 0; part < chain.length; part += 1) {
+      const profile = profiles[chain[part]!] ?? [];
+      for (const node of profile) {
+        const sAlong = (chainS + Math.max(0, Math.min(lengths[part]!, node.s))) * scale;
+        const previous = merged[merged.length - 1];
+        if (!previous || Math.abs(previous.s - sAlong) > 1e-8 || Math.abs(previous.y - node.y) > 1e-8) merged.push({ s: sAlong, y: node.y });
+      }
+      chainS += lengths[part]!;
+    }
+    if (merged.length >= 2) {
+      merged[0] = { ...merged[0]!, s: 0 };
+      merged[merged.length - 1] = { ...merged[merged.length - 1]!, s: simpleLength };
+    }
+    out.push(merged);
+  }
+  return out;
+}
+
 export function pushBuilding(
   chunks: ChunkBuilder,
   building: WorldBuilding,
@@ -406,6 +475,11 @@ export function pushBuilding(
   // piecewise termination, transition, and open-light-well evidence chain. Plan
   // XY, facade ownership, openings, collision, and neighbor shells are unchanged.
   const mccormickMeasuredRoof = isMcCormickMeasuredRoofBuilding(building.id);
+  // R5PHYSICSROOF1: the Physics shell's uniform packed hip is replaced by the
+  // measured hybrid steep/flat/low-connector/penthouse roofscape and the explicit
+  // unroofed interior void. Source plan ownership, collision, openings, and neighbor
+  // shells are unchanged; wall emission uses only a disclosed 0.02m collinear consolidation.
+  const physicsMeasuredRoof = isPhysicsMeasuredRoofBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -481,7 +555,12 @@ export function pushBuilding(
   // Retain those vertices so ownership and plan-face derivation stay exact;
   // the ordinary half-meter simplification would move walls across measured
   // part boundaries or collapse Wilson's evidence-bearing roofscape shape.
-  const simple = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof ? ring : simplifyRing(ring, epsilon);
+  // Physics keeps the measured shell within 0.02m (far below the 0.5m LAZ
+  // ownership cell) but collapses only numerical/near-collinear teeth. This avoids
+  // turning scan-resolution facade teeth into dozens of unrelated procedural detail
+  // triangles while the remapped measured termination retains vertical knots/steps.
+  const physicsSimplified = physicsMeasuredRoof ? simplifyRingWithSourceIndices(ring, 0.02) : undefined;
+  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -552,7 +631,8 @@ export function pushBuilding(
     ? createThorntonNestedUpperWallTopProfile(simple, THORNTON_PARENT_MEASURED_FOOTPRINT, THORNTON_PARENT_MEASURED_COURTYARD, h, thorntonTerminationVerticalOffset)
     : undefined;
   const mccormickTopProfiles = mccormickMeasuredRoof ? mccormickFacadeTopProfiles(pad.base, terrain) : undefined;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, mccormickTopProfiles);
+  const physicsTopProfiles = physicsMeasuredRoof && physicsSimplified ? remapPiecewiseProfilesForSimplifiedRing(physicsFacadeTopProfiles(pad.base, terrain), ring, simple, physicsSimplified.sourceIndices) : undefined;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, mccormickTopProfiles ?? physicsTopProfiles, physicsMeasuredRoof);
   if (thorntonMeasuredRoofParent) {
     // Above the inherited lower envelope, measured closure belongs at the
     // unchanged boundary XY. These strips are the vertical roof-to-wall
@@ -632,8 +712,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -687,7 +767,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope || thorntonMeasuredRoofParent) {
       // Wilson's false continuous hip is replaced by the measured lower cap;
@@ -761,6 +841,9 @@ export function pushBuilding(
   }
   if (mccormickMeasuredRoof) {
     pushMcCormickMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
+  }
+  if (physicsMeasuredRoof) {
+    pushPhysicsMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
@@ -916,6 +999,7 @@ function pushExtrudedWallsEncoded(
   piecewiseTopProfile?: ThorntonWallTopProfile,
   bottomYAtEdge?: (edgeIndex: number) => number,
   piecewiseWallTopProfiles?: readonly (readonly PiecewiseWallTopNode[])[],
+  useEarcutPiecewiseWallTriangulation = false,
 ): void {
   const metaR = encodeFacadeShaderColorR(meta.redMeta);
   for (let i = 0; i < ring.length; i += 1) {
@@ -984,11 +1068,43 @@ function pushExtrudedWallsEncoded(
         pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
       }
     };
+    const pushProfiledWallPolygon = (rectY0: number, suppressShader: boolean): boolean => {
+      if (!useEarcutPiecewiseWallTriangulation || !topProfile || topProfile.length < 2) return false;
+      const nodes = topProfile
+        .map((node) => ({ s: Math.max(0, Math.min(len, node.s)), y: node.y }))
+        .sort((a, b) => a.s - b.s);
+      if (nodes.length < 2 || nodes[0]!.s > 2e-4 || len - nodes[nodes.length - 1]!.s > 2e-4) return false;
+      const deduped = nodes.filter((node, index) => index === 0 || node.s - nodes[index - 1]!.s > 1e-7 || Math.abs(node.y - nodes[index - 1]!.y) > 1e-7);
+      if (deduped.length < 2) return false;
+      deduped[0]!.s = 0;
+      deduped[deduped.length - 1]!.s = len;
+      const vertices = [
+        pointAt(-len / 2, rectY0, suppressShader),
+        ...deduped.map((node) => pointAt(node.s - len / 2, Math.max(rectY0, node.y), suppressShader)),
+        pointAt(len / 2, rectY0, suppressShader),
+      ];
+      const flat: number[] = [];
+      for (const vertex of vertices) flat.push(vertex.u, vertex.y);
+      const indices = earcut(flat);
+      for (let triangle = 0; triangle + 2 < indices.length; triangle += 3) {
+        const ia = indices[triangle]!;
+        const ib = indices[triangle + 1]!;
+        const ic = indices[triangle + 2]!;
+        // earcut returns the opposite winding from the clockwise BL→top→BR
+        // wall polygon used here. Restore the same outward winding as the
+        // rectangular wall path; otherwise exact upper strips are backface-culled
+        // and read as missing triangular wall ownership in walking-scale views.
+        if (normalSign === 1) pushEncodedWallTriangle(sink, metaR, nx, nz, vertices[ic]!, vertices[ib]!, vertices[ia]!);
+        else pushEncodedWallTriangle(sink, metaR, nx, nz, vertices[ia]!, vertices[ib]!, vertices[ic]!);
+      }
+      return true;
+    };
     const pushPiecewiseWall = () => {
       if (!topProfile || topProfile.length < 2) {
         pushRect(-len / 2, len / 2, y0, y1, false);
         return;
       }
+      if (pushProfiledWallPolygon(y0, false)) return;
       const breakpoints = [0];
       for (const node of topProfile) {
         const clamped = Math.max(0, Math.min(len, node.s));
@@ -1105,16 +1221,18 @@ function pushExtrudedWallsEncoded(
         );
       }
       if (canUseExactProfileStrip) {
-        const breakpoints = [0];
-        for (const node of topProfile!) {
-          const clamped = Math.max(0, Math.min(len, node.s));
-          if (clamped - breakpoints[breakpoints.length - 1]! > 1e-7) breakpoints.push(clamped);
-        }
-        if (len - breakpoints[breakpoints.length - 1]! > 1e-7) breakpoints.push(len);
-        for (let part = 0; part + 1 < breakpoints.length; part += 1) {
-          const s0 = breakpoints[part]!;
-          const s1 = breakpoints[part + 1]!;
-          if (s1 - s0 > 1e-7) pushProfiledWallQuad(s0 - len / 2, s1 - len / 2, stripBaseY);
+        if (!pushProfiledWallPolygon(stripBaseY, false)) {
+          const breakpoints = [0];
+          for (const node of topProfile!) {
+            const clamped = Math.max(0, Math.min(len, node.s));
+            if (clamped - breakpoints[breakpoints.length - 1]! > 1e-7) breakpoints.push(clamped);
+          }
+          if (len - breakpoints[breakpoints.length - 1]! > 1e-7) breakpoints.push(len);
+          for (let part = 0; part + 1 < breakpoints.length; part += 1) {
+            const s0 = breakpoints[part]!;
+            const s1 = breakpoints[part + 1]!;
+            if (s1 - s0 > 1e-7) pushProfiledWallQuad(s0 - len / 2, s1 - len / 2, stripBaseY);
+          }
         }
       }
 
