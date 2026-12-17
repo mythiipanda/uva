@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import type { Vec2, WorldBuilding } from "@/types/world";
-import { BRICK, BRICK_DARK, ROOF_DARK, STONE } from "../../materials/palette";
+import { BRICK, BRICK_DARK, STONE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { buildGeometry, colorRGB, createSink, pushQuad, type GeometrySink } from "../../render/merge";
-import { pushPolygonCap, pushExtrudedWalls } from "../extrude";
+import { pushExtrudedWalls } from "../extrude";
 import { ensureCCW } from "../geo";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { pushOrientedBox } from "./classical";
+import { createRiceTerminationProfile, pushRiceMeasuredRoofscape, pushRicePiecewiseOuterWall } from "../riceroof-massing";
 
 const BODY_HEIGHT = 16.7;
 const RICE_GLASS = 0x628795;
@@ -19,13 +20,6 @@ const ROOF_MEMBRANE = 0xbdb9ad;
 const BASE_METAL = 0x34383d;
 
 type Sink = GeometrySink;
-
-interface PlanFrame {
-  ux: number;
-  uz: number;
-  vx: number;
-  vz: number;
-}
 
 interface FacadeFrame {
   x: number;
@@ -43,33 +37,6 @@ function fallbackFootprint(cx: number, cz: number): Vec2[] {
     [cx + 34, cz + 18],
     [cx - 20, cz + 18],
   ];
-}
-
-function frameFromFootprint(ring: readonly Vec2[]): PlanFrame {
-  let bestLength = -1;
-  let ux = 1;
-  let uz = 0;
-  for (let i = 0; i < ring.length; i += 1) {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % ring.length]!;
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    const length = Math.hypot(dx, dz);
-    if (length > bestLength) {
-      bestLength = length;
-      ux = dx / length;
-      uz = dz / length;
-    }
-  }
-  if (ux < 0) {
-    ux = -ux;
-    uz = -uz;
-  }
-  return { ux, uz, vx: uz, vz: -ux };
-}
-
-function uvToXz(frame: PlanFrame, u: number, v: number): [number, number] {
-  return [u * frame.ux + v * frame.vx, u * frame.uz + v * frame.vz];
 }
 
 function polylineLengths(points: readonly Vec2[]): { lengths: number[]; total: number } {
@@ -205,42 +172,6 @@ function pushEllipticalFin(
     const nl = Math.hypot(nx, nz) || 1;
     pushQuad(sink, x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0, nx / nl, 0, nz / nl, r, g, b);
   }
-}
-
-function normalFor(a: readonly [number, number, number], b: readonly [number, number, number], c: readonly [number, number, number]): [number, number, number] {
-  const abx = b[0] - a[0];
-  const aby = b[1] - a[1];
-  const abz = b[2] - a[2];
-  const acx = c[0] - a[0];
-  const acy = c[1] - a[1];
-  const acz = c[2] - a[2];
-  let nx = aby * acz - abz * acy;
-  let ny = abz * acx - abx * acz;
-  let nz = abx * acy - aby * acx;
-  const length = Math.hypot(nx, ny, nz) || 1;
-  nx /= length;
-  ny /= length;
-  nz /= length;
-  if (ny < 0) {
-    nx = -nx;
-    ny = -ny;
-    nz = -nz;
-  }
-  return [nx, ny, nz];
-}
-
-function pushSlopedQuad(
-  sink: Sink,
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  c: readonly [number, number, number],
-  d: readonly [number, number, number],
-  hex: number,
-  normalOverride?: readonly [number, number, number],
-): void {
-  const normal = normalOverride ?? normalFor(a, b, c);
-  const [r, g, bl] = colorRGB(hex);
-  pushQuad(sink, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], normal[0], normal[1], normal[2], r, g, bl);
 }
 
 const PIXEL_FONT: Record<string, readonly string[]> = {
@@ -431,87 +362,6 @@ function addStairTower(solid: Sink, glazing: Sink, corner: Vec2, longA: Vec2, lo
   pushFacadeBox(solid, face, 0, 6.4, 1.1, 0.05, 0.42, 0.04, BASE_METAL);
 }
 
-function addRoofscape(
-  solid: Sink,
-  frame: PlanFrame,
-  chain: readonly Vec2[],
-  longA: Vec2,
-  longB: Vec2,
-): void {
-  const { total } = polylineLengths(chain);
-  const bays = 16;
-  for (let i = 0; i < bays; i += 1) {
-    const d0 = (i / bays) * total;
-    const d1 = ((i + 1) / bays) * total;
-    const segment = facadeSegment(chain, d0, d1);
-    const t = (i + 0.5) / bays;
-    const eaveY = 17.08 + Math.pow((t - 0.5) * 2, 2) * 0.55;
-    const innerY = eaveY + 0.08;
-    const aIn = facadePoint(segment.a, 0, 0.02);
-    const bIn = facadePoint(segment.b, 0, 0.02);
-    const aOut = facadePoint(segment.a, 0, 2.15);
-    const bOut = facadePoint(segment.b, 0, 2.15);
-    pushSlopedQuad(solid, [aIn[0], innerY, aIn[1]], [bIn[0], innerY, bIn[1]], [bOut[0], eaveY, bOut[1]], [aOut[0], eaveY, aOut[1]], CHAMPAGNE);
-    pushSlopedQuad(solid, [aIn[0], innerY - 0.08, aIn[1]], [aOut[0], eaveY - 0.08, aOut[1]], [bOut[0], eaveY - 0.08, bOut[1]], [bIn[0], innerY - 0.08, bIn[1]], CHAMPAGNE, [0, -1, 0]);
-    const [fr, fg, fb] = colorRGB(CHAMPAGNE);
-    pushQuad(
-      solid,
-      aOut[0], eaveY - 0.52, aOut[1],
-      bOut[0], eaveY - 0.52, bOut[1],
-      bOut[0], eaveY + 0.04, bOut[1],
-      aOut[0], eaveY + 0.04, aOut[1],
-      segment.mid.nx, 0, segment.mid.nz,
-      fr, fg, fb,
-    );
-
-    const aRidge = facadePoint(segment.a, 0, -9.4);
-    const bRidge = facadePoint(segment.b, 0, -9.4);
-    pushSlopedQuad(solid, [aIn[0], innerY, aIn[1]], [aRidge[0], 17.42, aRidge[1]], [bRidge[0], 17.42, bRidge[1]], [bIn[0], innerY, bIn[1]], ROOF_METAL);
-  }
-
-  const dx = longB[0] - longA[0];
-  const dz = longB[1] - longA[1];
-  const length = Math.hypot(dx, dz) || 1;
-  const longFrame: FacadeFrame = { x: 0, z: 0, tx: dx / length, tz: dz / length, nx: dz / length, nz: -dx / length };
-  const roofSegments = 7;
-  for (let i = 0; i < roofSegments; i += 1) {
-    const t0 = i / roofSegments;
-    const t1 = (i + 1) / roofSegments;
-    const ax = longA[0] + dx * t0;
-    const az = longA[1] + dz * t0;
-    const bx = longA[0] + dx * t1;
-    const bz = longA[1] + dz * t1;
-    const outA: [number, number] = [ax + longFrame.nx * 1.45, az + longFrame.nz * 1.45];
-    const outB: [number, number] = [bx + longFrame.nx * 1.45, bz + longFrame.nz * 1.45];
-    const inA: [number, number] = [ax - longFrame.nx * 14.8, az - longFrame.nz * 14.8];
-    const inB: [number, number] = [bx - longFrame.nx * 14.8, bz - longFrame.nz * 14.8];
-    pushSlopedQuad(solid, [ax, 17.18, az], [bx, 17.18, bz], [inB[0], 17.28, inB[1]], [inA[0], 17.28, inA[1]], ROOF_METAL);
-    pushSlopedQuad(solid, [ax, 17.22, az], [bx, 17.22, bz], [outB[0], 16.96, outB[1]], [outA[0], 16.96, outA[1]], CHAMPAGNE);
-    pushSlopedQuad(solid, [outA[0], 16.96, outA[1]], [outB[0], 16.96, outB[1]], [outB[0], 16.55, outB[1]], [outA[0], 16.55, outA[1]], CHAMPAGNE, [0, -1, 0]);
-    const [er, eg, eb] = colorRGB(CHAMPAGNE);
-    pushQuad(
-      solid,
-      outA[0], 16.48, outA[1],
-      outB[0], 16.48, outB[1],
-      outB[0], 17.02, outB[1],
-      outA[0], 17.02, outA[1],
-      longFrame.nx, 0, longFrame.nz,
-      er, eg, eb,
-    );
-  }
-
-  const mechanical: Array<[number, number, number, number, number]> = [
-    [8, -1, 7.2, 4.5, 1.15],
-    [19, 5, 5.2, 3.6, 0.95],
-    [-2, 4, 4.4, 3.2, 0.85],
-  ];
-  for (const [u, v, width, depth, height] of mechanical) {
-    const [x, z] = uvToXz(frame, u, v);
-    pushOrientedBox(solid, x, z, frame.ux, frame.uz, width, depth, BODY_HEIGHT, BODY_HEIGHT + height, ROOF_DARK);
-    pushOrientedBox(solid, x, z, frame.ux, frame.uz, width + 0.16, depth + 0.16, BODY_HEIGHT + height, BODY_HEIGHT + height + 0.12, BASE_METAL);
-  }
-}
-
 export function buildRiceLandmark(
   group: THREE.Group,
   position: readonly [number, number],
@@ -522,16 +372,15 @@ export function buildRiceLandmark(
   const [cx, cz] = position;
   const sourceRing = building?.footprint && building.footprint.length >= 3 ? building.footprint : fallbackFootprint(cx, cz);
   const outerWorld = ensureCCW(sourceRing);
-  const frame = frameFromFootprint(outerWorld);
   const localOuter = outerWorld.map(([x, z]): Vec2 => [x - cx, z - cz]);
   const pad = terrain && building ? measureTerrainPad(terrain, outerWorld) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const skirtDepth = Math.max(1.6, pad.skirtDepth);
 
   const solid = createSink();
   const glazing = createSink();
-  pushExtrudedWalls(solid, localOuter, -skirtDepth, BODY_HEIGHT, BRICK);
+  const terminationProfile = createRiceTerminationProfile(localOuter, cx, cz, pad.base, terrain, BODY_HEIGHT);
+  pushRicePiecewiseOuterWall(solid, localOuter, -skirtDepth, terminationProfile, BRICK);
   pushExtrudedWalls(solid, localOuter, -skirtDepth, 0.58, BRICK_DARK, -0.045);
-  pushPolygonCap(solid, localOuter, undefined, BODY_HEIGHT, ROOF_MEMBRANE);
 
   const hasOsmShape = localOuter.length >= 12;
   const chain = hasOsmShape ? localOuter.slice(6, 16) : [localOuter[0]!, localOuter[localOuter.length - 1]!];
@@ -544,7 +393,18 @@ export function buildRiceLandmark(
     addStripWindows(solid, glazing, localOuter[0]!, localOuter[2]!, 0.08, 0.92, 5);
   }
   addStairTower(solid, glazing, longA, longA, longB);
-  addRoofscape(solid, frame, chain, longA, longB);
+  const measuredRoof = pushRiceMeasuredRoofscape(
+    solid,
+    cx,
+    cz,
+    pad.base,
+    terrain,
+    ROOF_MEMBRANE,
+    ROOF_METAL,
+    ROOF_MEMBRANE,
+    BASE_METAL,
+    BRICK,
+  );
 
   const body = new THREE.Mesh(buildGeometry(solid), materials.solid);
   body.name = "landmark-rice-hall-body";
@@ -563,8 +423,15 @@ export function buildRiceLandmark(
     briseSoleilLevels: facadeStats.levels,
     entranceOnEngineersWay: true,
     glassStairTower: true,
-    sweptRoofCanopy: true,
-    mechanicalPenthouse: true,
+    sweptRoofCanopy: false,
+    mechanicalPenthouse: false,
+    measuredTiltedPanelCanopy: true,
+    measuredLowerFlatRoof: true,
+    measuredUpperDeckAndCaps: true,
+    northeastOpenCourtUnroofed: true,
+    measuredRoofTriangles: measuredRoof.triangles,
+    measuredRoofSurfaceTriangles: measuredRoof.surfaceTriangles,
+    measuredRoofTransitionWallTriangles: measuredRoof.transitionWallTriangles,
     riceHallSign: true,
     dome: false,
     pediment: false,
