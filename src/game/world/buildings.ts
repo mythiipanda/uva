@@ -94,6 +94,11 @@ import {
   pushWilsonMeasuredRoofscape,
   wilsonOuterShellPadBaseY,
 } from "./wilson-part-union";
+import {
+  graduateCourtWallplateLocalY,
+  isGraduateCourtMassingBuilding,
+  pushGraduateCourtMeasuredMassing,
+} from "./graduatecourt-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -336,6 +341,11 @@ export function pushBuilding(
   // the standard flat caps are suppressed below and exactly one measured
   // existing-family pitched roof piece per shell is chunk-merge emitted.
   const cornerPairMassing = isCornerPairMassingBuilding(building.id);
+  // R5GRADUATEROOF1P: Graduate Court uses measured LAZ planes only where the
+  // registered seam/ownership evidence is sufficient. Its OSM height is a
+  // total-height reference, not the wallplate; the measured wallplate is
+  // converted after the terrain pad is recomputed below.
+  const graduateCourtMassing = isGraduateCourtMassingBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -363,6 +373,7 @@ export function pushBuilding(
   // not independent ground-founded shells. Their local vertical coordinates
   // therefore use the parent lower-envelope datum directly; the final pad
   // translation below is also the parent shell pad.
+  const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
   const h = nestedBookstorePart
     ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y
     : nestedWilsonPart
@@ -381,8 +392,9 @@ export function pushBuilding(
                 ? BATTLE_LOWER_ENVELOPE_HEIGHT_METERS
                 : cornerPairMassing
                   ? cornerPairWallplateHeightMeters(building.id)
-                  : resolveBuildingHeight(building);
-  const pad = terrain ? measureTerrainPad(terrain, ring) : { base: 0, min: 0, max: 0, skirtDepth: 1.6 };
+                  : graduateCourtMassing
+                    ? graduateCourtWallplateLocalY(pad.base)
+                    : resolveBuildingHeight(building);
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
 
@@ -459,8 +471,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -508,7 +520,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope) {
       // Wilson's false continuous hip is replaced by the measured lower cap.
@@ -559,6 +571,7 @@ export function pushBuilding(
     if (battleMassing) pushBattleMeasuredMassing(solid, simple, pushUpperEncodedWall);
     if (cornerPairMassing) pushCornerPairMeasuredMassing(solid, building.id, simple, h, 0);
   }
+  if (graduateCourtMassing) pushGraduateCourtMeasuredMassing(solid, pad.base);
 
   if (bookstorePyramidalPart) {
     const evidence = bookstorePyramidalRoofEvidenceFor(building.id);
