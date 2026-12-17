@@ -258,6 +258,7 @@ export function pushGableRoof(
   roofHex: number,
   gableHex: number,
   ridgeCapHex?: number,
+  outwardGableEndWinding = false,
 ): void {
   const ring = ensureCCW(outline);
   if (ring.length !== 4) {
@@ -280,9 +281,29 @@ export function pushGableRoof(
   pushQuad(sink, e0[0], baseY, e0[1], e1[0], baseY, e1[1], mAx, ry, mAz, mBx, ry, mBz, nA[0], nA[1], nA[2], rr, rg, rb);
   const nB = slopeNormal(e2, e3, baseY, mAx, mAz, ry);
   pushQuad(sink, e2[0], baseY, e2[1], e3[0], baseY, e3[1], mBx, ry, mBz, mAx, ry, mAz, nB[0], nB[1], nB[2], rr, rg, rb);
-  const g1 = slopeNormal(e1, e2, baseY, mAx, mAz, ry);
-  pushTri(sink, e1[0], baseY, e1[1], e2[0], baseY, e2[1], mAx, ry, mAz, -g1[0], -g1[1], -g1[2], gr, gg, gb);
-  const g2 = slopeNormal(e3, e0, baseY, mBx, mBz, ry);
-  pushTri(sink, e3[0], baseY, e3[1], e0[0], baseY, e0[1], mBx, ry, mBz, -g2[0], -g2[1], -g2[2], gr, gg, gb);
+  if (outwardGableEndWinding) {
+    // The legacy winding above faces the two end triangles inward. Keep that
+    // byte-for-byte behavior as the default for existing roofs, but allow a
+    // contracted single-shell correction to emit the same two triangles in
+    // outward-facing order. Horizontal normals likewise point away from the
+    // parallelogram centroid so the visible end gable lights as a wall plane.
+    const cx = (e0[0] + e1[0] + e2[0] + e3[0]) / 4;
+    const cz = (e0[1] + e1[1] + e2[1] + e3[1]) / 4;
+    const outwardNormal = (mx: number, mz: number): [number, number, number] => {
+      const nx = mx - cx;
+      const nz = mz - cz;
+      const length = Math.hypot(nx, nz) || 1;
+      return [nx / length, 0, nz / length];
+    };
+    const outA = outwardNormal(mAx, mAz);
+    pushTri(sink, e2[0], baseY, e2[1], e1[0], baseY, e1[1], mAx, ry, mAz, outA[0], outA[1], outA[2], gr, gg, gb);
+    const outB = outwardNormal(mBx, mBz);
+    pushTri(sink, e0[0], baseY, e0[1], e3[0], baseY, e3[1], mBx, ry, mBz, outB[0], outB[1], outB[2], gr, gg, gb);
+  } else {
+    const g1 = slopeNormal(e1, e2, baseY, mAx, mAz, ry);
+    pushTri(sink, e1[0], baseY, e1[1], e2[0], baseY, e2[1], mAx, ry, mAz, -g1[0], -g1[1], -g1[2], gr, gg, gb);
+    const g2 = slopeNormal(e3, e0, baseY, mBx, mBz, ry);
+    pushTri(sink, e3[0], baseY, e3[1], e0[0], baseY, e0[1], mBx, ry, mBz, -g2[0], -g2[1], -g2[2], gr, gg, gb);
+  }
   if (ridgeCapHex !== undefined) pushRidgeCap(sink, mBx, mBz, mAx, mAz, ry, ridgeCapHex);
 }

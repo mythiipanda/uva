@@ -116,8 +116,8 @@ describe("measured building evidence selection", () => {
   });
 
   it("uses the committed bounded cohort registry with deterministic unique heights", () => {
-    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(122);
-    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(122);
+    expect(MEASURED_BUILDING_HEIGHT_EVIDENCE.length).toBe(123);
+    expect(new Set(MEASURED_BUILDING_HEIGHT_EVIDENCE.map((entry) => entry.buildingId)).size).toBe(123);
     const centralIds = new Set<string>(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort.integratedBuildingIds);
     for (const entry of MEASURED_BUILDING_HEIGHT_EVIDENCE) {
       expect(MEASURED_BUILDING_HEIGHT_IDS.has(entry.buildingId)).toBe(true);
@@ -185,6 +185,15 @@ describe("measured building evidence selection", () => {
       measuredRoofMeters: 14.08,
       measuredPeakMeters: 19.62,
     });
+    expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w240441117")).toMatchObject({
+      heightMeters: 17.2,
+      target: "peak",
+      confidence: 100,
+      measuredRoofMeters: 21.73,
+      measuredPeakMeters: 22.72,
+      proceduralRiseMeters: 5.5,
+      compactnessMeters: 4.5,
+    });
     expect(MEASURED_BUILDING_HEIGHT_BY_ID.get("w153041025")).toMatchObject({
       heightMeters: 15.5,
       target: "peak",
@@ -236,6 +245,13 @@ describe("measured building evidence selection", () => {
       localValidationTileIds: ["17SQC180120", "17SQC190120"],
     });
     expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.mccormickGeorgianDormCohort.artifactConsumptionNote).toContain("narrow building-row parser");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.r5BavaroGableCohort).toMatchObject({
+      lane: "r5bavaroroof1-v1-20261217a",
+      measuredBuildingIds: ["w240441117"],
+      bindingContract: ".artifacts/orchestrate/uva/r5batchev0/r5bavaroroof1-contract.json",
+    });
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.r5BavaroGableCohort.datumRule).toContain("live recomputed production pad");
+    expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.r5BavaroGableCohort.roofFormRule).toContain("adjacent w341556544 remain unchanged");
     expect(MEASURED_BUILDING_EVIDENCE_PROVENANCE.centralCampusCohort).toMatchObject({
       lane: "central-measured-building-massing-expansion-v1-20261206a",
       boundedCandidateCount: 170,

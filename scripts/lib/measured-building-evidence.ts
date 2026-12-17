@@ -1,6 +1,6 @@
 import type { Vec2, WorldBuilding, WorldSnapshot } from "../../src/types/world";
 
-export const MEASURED_BUILDING_EVIDENCE_VERSION = 4;
+export const MEASURED_BUILDING_EVIDENCE_VERSION = 5;
 export const ENGINEERING_COHORT_BOUNDS = {
   minX: -780,
   maxX: -330,
@@ -68,6 +68,18 @@ export const R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS = [
 export const R5_SCALAR_EXACT_IMPLEMENTATION_ROWS: Readonly<Record<string, MeasuredBuildingHeightEvidence>> = {
   w44528308: { buildingId: "w44528308", heightMeters: 6.6, target: "roofplate", confidence: 100, measuredRoofMeters: 6.61, measuredPeakMeters: 6.7, proceduralRiseMeters: 0, compactnessMeters: 3.44 },
   w44528604: { buildingId: "w44528604", heightMeters: 7.3, target: "roofplate", confidence: 100, measuredRoofMeters: 7.27, measuredPeakMeters: 7.67, proceduralRiseMeters: 0, compactnessMeters: 3.18 },
+};
+/**
+ * Binding R5 Bavaro direct-LAZ row. This is not a pipeline-native nDSM-q98
+ * solver candidate: the batch contract registers dense replicated roof planes
+ * directly to the live production terrain pad and licenses only the scalar
+ * wallplate correction plus targeted gabled emission override.
+ */
+export const R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS = [
+  "w240441117",
+] as const;
+export const R5_BAVARO_EXACT_IMPLEMENTATION_ROWS: Readonly<Record<string, MeasuredBuildingHeightEvidence>> = {
+  w240441117: { buildingId: "w240441117", heightMeters: 17.2, target: "peak", confidence: 100, measuredRoofMeters: 21.73, measuredPeakMeters: 22.72, proceduralRiseMeters: 5.5, compactnessMeters: 4.5 },
 };
 export const MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 8;
 export const CENTRAL_MEASURED_HEIGHT_COMPACTNESS_LIMIT_M = 6;
@@ -254,7 +266,8 @@ function priorMeasuredCohort(building: WorldBuilding, center: { cx: number; cz: 
     (BRANDON_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (BRANDON_COMPLEX_MASSING_BUILDING_IDS as readonly string[]).includes(building.id) ||
     (MCCORMICK_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
-    (R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
+    (R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id) ||
+    (R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(building.id)
   );
 }
 
@@ -281,6 +294,10 @@ function mccormickMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean 
 
 function r5ScalarMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
   return (R5_SCALAR_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
+}
+
+function r5BavaroMeasuredHeightRecord(record: ArtifactBuildingRecord): boolean {
+  return (R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS as readonly string[]).includes(record.id);
 }
 
 function brandonCohortRecord(record: ArtifactBuildingRecord): boolean {
@@ -455,11 +472,13 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
       continue;
     }
     const r5Scalar = r5ScalarMeasuredHeightRecord(record);
-    const r5ExactImplementationRow = R5_SCALAR_EXACT_IMPLEMENTATION_ROWS[record.id];
-    // Leake/Astronomy canonical tile rows can be boundary-degraded; their
-    // binding confidence-100 evidence is the supplemental complete-footprint
-    // direct-LAZ measurement. Only those exact rows may bypass the ordinary
-    // artifact-confidence gate. Pitched R5 rows still require confidence 100.
+    const r5Bavaro = r5BavaroMeasuredHeightRecord(record);
+    const r5ExactImplementationRow = R5_SCALAR_EXACT_IMPLEMENTATION_ROWS[record.id] ?? R5_BAVARO_EXACT_IMPLEMENTATION_ROWS[record.id];
+    // Leake/Astronomy canonical tile rows can be boundary-degraded; Bavaro's
+    // two-tile nDSM scalar is terrain-slope-inflated. Their binding confidence-100
+    // evidence is the supplemental direct-LAZ measurement. Only those exact rows
+    // may bypass the ordinary artifact-confidence gate. Pitched R5 scalar rows
+    // still require confidence 100.
     if (record.confidence !== 100 && r5ExactImplementationRow === undefined) {
       reject("confidenceBelow100", centralCohort);
       continue;
@@ -471,7 +490,7 @@ export function selectMeasuredBuildingEvidence(artifact: LidarObjectMeasurementA
     const supportedKind =
       record.kind === "academic" ||
       record.kind === "service" ||
-      ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record) || r5Scalar) && record.kind === "residential") ||
+      ((brandonCohortRecord(record) || mccormickMeasuredHeightRecord(record) || r5Scalar || r5Bavaro) && record.kind === "residential") ||
       (centralCohort === "corner-ordinary-fabric" && (record.kind === "residential" || record.kind === "commercial" || record.kind === "other"));
     if (!supportedKind) {
       reject("unsupportedKind", centralCohort);
@@ -635,6 +654,14 @@ export function renderMeasuredBuildingEvidenceModule(
       rowConsumptionNote: "flat rows are exact implementation overrides because their binding direct-LAZ/pad-registered datum deliberately differs from the pipeline-native pitched solver candidates",
       localValidationArtifactSha256: "caa33c733992e51c8e0ea7f6f5554e9c34de5b03f60b7bd76b4e99681bafe5de",
       localValidationNote: "the two-tile R5 validation artifact regenerates all eleven binding rows exactly; its 128-row validation-only selection was not broadened into production, and top-level canonical error metrics remain labeled to the original 111-row canonical artifact selection",
+    },
+    r5BavaroGableCohort: {
+      lane: "r5bavaroroof1-v1-20261217a",
+      measuredBuildingIds: [...R5_BAVARO_MEASURED_HEIGHT_BUILDING_IDS],
+      bindingContract: ".artifacts/orchestrate/uva/r5batchev0/r5bavaroroof1-contract.json",
+      datumRule: "direct LAZ-to-production-pad registration; the scalar wallplate is local height above the live recomputed production pad, while the two-tile nDSM scalar is corroboration only because terrain slope inflates it",
+      roofFormRule: "only w240441117 receives the targeted measured-gabled emission override; worldpack/collision input and adjacent w341556544 remain unchanged",
+      evidenceClosure: "both opposed 25.2-25.3deg major planes reproduce in seed/noise replicates and independent planarity crossvalidation; exact occupied-cell ownership closes 100% of roofed 0.5m cells within 0.5m",
     },
     centralCampusCohort: {
       lane: "central-measured-building-massing-expansion-v1-20261206a",

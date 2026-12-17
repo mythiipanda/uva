@@ -51,6 +51,7 @@ export type RoofGenerationMethod =
   | "straight-skeleton-coarse"
   | "straight-skeleton-no-holes"
   | "straight-skeleton-coarse-no-holes"
+  | "legacy-simple"
   | "legacy-fallback";
 
 export interface BuildingRoofOutcome {
