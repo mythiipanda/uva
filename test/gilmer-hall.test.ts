@@ -112,7 +112,7 @@ describe("Gilmer Hall landmark reconstruction", () => {
 
     const triangles = triangleCount(object);
     expect(triangles).toBeGreaterThan(1100);
-    expect(triangles).toBeLessThan(2300);
+    expect(triangles).toBeLessThan(2700);
     expect(object.userData.triangleBudget.total).toBe(triangles);
     expect(object.userData.features).toMatchObject({
       measuredOsmFootprint: true,
@@ -125,15 +125,17 @@ describe("Gilmer Hall landmark reconstruction", () => {
       curvedPostmodernAdditionMass: true,
       palladianAdditionWindowCue: true,
       flatLaboratoryRoofscape: true,
+      measuredLazRoofscape: true,
+      piecewiseMeasuredWalltopTermination: true,
       levelsDerivedHeightEvidence: true,
-      measuredHeightEvidence: false,
+      measuredHeightEvidence: true,
     });
     const evidence = object.userData.evidenceSources.join("\n");
     expect(evidence).toContain("way/44528558");
     expect(evidence).toContain("Historic Preservation Framework Plan");
     expect(evidence).toContain("SAH Archipedia");
     expect(evidence).toContain("perkinswill.com/project/university-of-virginia-gilmer-hall-renovation");
-    expect(object.userData.provenance.uncertainty.join(" ")).toContain("not present in the in-repo measured-height evidence");
+    expect(object.userData.provenance.uncertainty.join(" ")).toContain("conservative lower treatment");
     expect(object.userData.provenance.uncertainty.join(" ")).toContain("220,000 sq ft");
   });
 
@@ -162,7 +164,7 @@ describe("Gilmer Hall landmark reconstruction", () => {
     });
   });
 
-  it("preserves the levels-derived artifact height honestly and anchors a deep skirt into the sloping terrain pad", () => {
+  it("replaces the falsified uniform levels-derived height with measured termination and anchors a deep skirt into the sloping terrain pad", () => {
     const materials = createWorldMaterials();
     const terrain = createTerrainSampler(world.terrain);
     const { object } = buildGilmer(materials, true);
@@ -170,8 +172,8 @@ describe("Gilmer Hall landmark reconstruction", () => {
     expect(object.position.y).toBeCloseTo(fit.padBase, 5);
     expect(fit.padMax - fit.padMin).toBeGreaterThan(6);
     expect(fit.artifactHeightMeters).toBeCloseTo(8.3, 5);
-    expect(fit.wallTopY).toBeLessThan(fit.artifactHeightMeters);
-    expect(fit.modeledRoofPeakY).toBeCloseTo(fit.artifactHeightMeters, 4);
+    expect(fit.wallTopY).toBeGreaterThan(fit.artifactHeightMeters);
+    expect(fit.modeledRoofPeakY).toBeCloseTo(fit.wallTopY, 5);
     expect(fit.uvWidthMeters).toBeGreaterThan(160);
     expect(fit.uvDepthMeters).toBeGreaterThan(50);
 
@@ -186,6 +188,7 @@ describe("Gilmer Hall landmark reconstruction", () => {
       }
     });
     expect(minY).toBeLessThanOrEqual(-fit.skirtDepth + 0.01);
-    expect(maxY).toBeLessThanOrEqual(8.305);
+    expect(maxY).toBeGreaterThan(14.7);
+    expect(maxY).toBeLessThanOrEqual(14.76);
   });
 });

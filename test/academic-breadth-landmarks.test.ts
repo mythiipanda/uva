@@ -64,7 +64,7 @@ describe("central academic breadth landmarks", () => {
     expect(triangleCount(campbell)).toBeGreaterThan(810);
     expect(triangleCount(campbell)).toBeLessThan(940);
     expect(triangleCount(gilmer)).toBeGreaterThan(1500);
-    expect(triangleCount(gilmer)).toBeLessThan(1800);
+    expect(triangleCount(gilmer)).toBeLessThan(2500);
     materials.dispose();
   });
 
@@ -118,7 +118,9 @@ describe("central academic breadth landmarks", () => {
       southPromenadeCommonsGlazing: true,
       terrainKeyedSouthEntrances: true,
       downhillMultiStoryCommonsOpenings: true,
-      measuredHeightEvidence: false,
+      measuredLazRoofscape: true,
+      piecewiseMeasuredWalltopTermination: true,
+      measuredHeightEvidence: true,
     });
     expect(String(gilmer.userData.provenance.inferred)).toContain("terrain-keyed south promenade commons entrances");
 
