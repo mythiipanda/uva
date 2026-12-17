@@ -76,9 +76,13 @@ describe("Central Grounds academic landmark reconstruction", () => {
     // grids on the two primary bar end walls (39 windows, walking-scale depth
     // only at ground level, one narrow east door, and four conservative
     // east-only attic slit panels), bringing this assembly to exactly 5,091
-    // triangles at the lane's +200 hard cap.
-    expect(triangleCount(newCabell)).toBe(5091);
-    expect(triangleCount(newCabell)).toBeLessThanOrEqual(5091);
+    // triangles at the lane's +200 hard cap. R5NEWCABELLROOF1 then replaces
+    // the inferred hip/penthouse approximation with the measured seven-plane
+    // roofscape and piecewise walltop closure for a deliberate +117 simplified
+    // assembly delta, while simplifying redundant vertical emission breakpoints
+    // to remain inside the narrower measured-roof view budget.
+    expect(triangleCount(newCabell)).toBe(5208);
+    expect(triangleCount(newCabell)).toBeLessThanOrEqual(5208);
     expect(triangleCount(fralin)).toBeGreaterThan(500);
     expect(triangleCount(fralin)).toBeLessThan(1200);
 
@@ -136,8 +140,10 @@ describe("Central Grounds academic landmark reconstruction", () => {
       measuredLowerWallEaveBand: true,
       uniformUpperWallPlate: false,
       lidarEaveMeters: 18.52,
-      lidarRoofQ80Meters: 23.79,
-      lidarPeakMeters: 27.1,
+      measuredLazRoofPlanes: 7,
+      measuredLazRoofFaces: 9,
+      measuredWalltopTerminationKnots: 148,
+      localizedStairPenthousePeakMass: false,
       inferredFenestrationRegularized: true,
     });
     expect(fralin.userData.features).toMatchObject({

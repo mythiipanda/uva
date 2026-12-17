@@ -25,6 +25,13 @@ import type { MeasuredStairFlight, MeasuredStairSupportCell } from "../measured-
 import { pushBeamBetween } from "./classical";
 import { newCabellBluestoneVertexColor } from "../ribbons";
 import {
+  createNewCabellTerminationProfile,
+  NEWCABELL_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y,
+  newCabellOuterOriginElevationMeters,
+  pushNewCabellMeasuredRoofscape,
+  type NewCabellWallTopProfile,
+} from "../newcabell-measured-roof";
+import {
   NEW_CABELL_COURT_EDGE_CAP_CROWN_INSET_METERS,
   NEW_CABELL_COURT_EDGE_CAP_THICKNESS_METERS,
   NEW_CABELL_COURT_EDGE_EMBED_METERS,
@@ -3947,6 +3954,143 @@ function pushShellEdgeQuad(
   );
 }
 
+
+function pushShellEdgeSlopedQuad(
+  solid: ReturnType<typeof createSink>,
+  ax: number,
+  az: number,
+  cx: number,
+  cz: number,
+  y0: number,
+  ya: number,
+  yb: number,
+  hex: number,
+  inset = 0,
+): void {
+  const length = Math.hypot(cx - ax, cz - az);
+  if (length < 1e-6 || Math.max(ya, yb) <= y0 + 1e-6) return;
+  const nx = (cz - az) / length;
+  const nz = -(cx - ax) / length;
+  const ox = -nx * inset;
+  const oz = -nz * inset;
+  pushOrientedQuad(
+    solid,
+    [ax + ox, y0, az + oz],
+    [ax + ox, ya, az + oz],
+    [cx + ox, yb, cz + oz],
+    [cx + ox, y0, cz + oz],
+    [nx, 0, nz],
+    hex,
+  );
+}
+
+/** Emit a vertical wall whose top follows the measured piecewise termination
+ * profile. Breakpoints are evidence-knot projections, so flat eaves remain flat
+ * and measured triangular rake/gable sections retain their sloped brick closure
+ * instead of being clipped to a uniform wallplate. */
+function pushProfiledShellEdge(
+  solid: ReturnType<typeof createSink>,
+  edgeIndex: number,
+  ax: number,
+  az: number,
+  cx: number,
+  cz: number,
+  y0: number,
+  profile: NewCabellWallTopProfile,
+  hex: number,
+  inset = 0,
+  globalStartT = 0,
+  globalEndT = 1,
+): void {
+  // Breakpoints and sampled heights are parameterized over the complete shell
+  // edge. Opening-side masonry returns are only subranges of that edge, so clip
+  // the measured knot sequence into the requested global range rather than
+  // compressing the entire termination profile into each narrow return.
+  const startT = Math.max(0, Math.min(1, globalStartT));
+  const endT = Math.max(startT, Math.min(1, globalEndT));
+  const stops = [
+    startT,
+    ...profile.breakpointsForEdge(edgeIndex).filter((t) => t > startT + 1e-7 && t < endT - 1e-7),
+    endT,
+  ];
+  for (let index = 0; index + 1 < stops.length; index += 1) {
+    const t0 = stops[index]!;
+    const t1 = stops[index + 1]!;
+    if (t1 - t0 < 1e-7) continue;
+    const x0 = ax + (cx - ax) * t0;
+    const z0 = az + (cz - az) * t0;
+    const x1 = ax + (cx - ax) * t1;
+    const z1 = az + (cz - az) * t1;
+    pushShellEdgeSlopedQuad(
+      solid,
+      x0,
+      z0,
+      x1,
+      z1,
+      y0,
+      profile.heightAtEdge(edgeIndex, t0),
+      profile.heightAtEdge(edgeIndex, t1),
+      hex,
+      inset,
+    );
+  }
+}
+
+/** Above the inherited uniform shell plate, emit only the positive measured
+ * closure wedge. Where the measured termination is at/below that plate the strip
+ * vanishes; where gable/rake evidence rises above it, brick ownership continues
+ * to the measured sloped line at unchanged boundary XY. */
+function pushProfiledClosureStripEdge(
+  solid: ReturnType<typeof createSink>,
+  edgeIndex: number,
+  ax: number,
+  az: number,
+  cx: number,
+  cz: number,
+  lowerY: number,
+  profile: NewCabellWallTopProfile,
+  hex: number,
+): void {
+  const stops = [0, ...profile.breakpointsForEdge(edgeIndex), 1];
+  for (let index = 0; index + 1 < stops.length; index += 1) {
+    const t0 = stops[index]!;
+    const t1 = stops[index + 1]!;
+    const ya = profile.heightAtEdge(edgeIndex, t0);
+    const yb = profile.heightAtEdge(edgeIndex, t1);
+    if (Math.max(ya, yb) <= lowerY + 0.025) continue;
+    const x0 = ax + (cx - ax) * t0;
+    const z0 = az + (cz - az) * t0;
+    const x1 = ax + (cx - ax) * t1;
+    const z1 = az + (cz - az) * t1;
+    pushShellEdgeSlopedQuad(solid, x0, z0, x1, z1, lowerY, Math.max(lowerY, ya), Math.max(lowerY, yb), hex);
+  }
+}
+
+/** Whole-triangle ownership filter for additive facade detail. Complete lower
+ * fragments survive; fragments crossing above the nearest measured termination
+ * are not clipped into invented partial sills, casing pieces, or upper openings. */
+function appendSinkTrianglesBelowNewCabellTermination(
+  target: ReturnType<typeof createSink>,
+  source: ReturnType<typeof createSink>,
+  profile: NewCabellWallTopProfile,
+): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
+    const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
+    const maximumY = profile.heightAtPoint([x, z]) + 0.08;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
 /** New-Cabell-local base shell replacement. It preserves the shared shell's
  * brick wall, continuous dark base band, skirt depth, and roof-cap behavior on
  * every edge, but cuts the one measured courtyard connector edge into masonry
@@ -3959,6 +4103,7 @@ function pushNewCabellBaseShellWithStairOpening(
   skirtDepth: number,
   openingFrame: FacadeFrame | undefined,
   opening: NewCabellGlazedBayControls | undefined,
+  measuredTopProfile?: NewCabellWallTopProfile,
 ): { openingMatched: boolean; openingAdditionalTriangles: number } {
   const shellRing = ensureCCW(ring);
   let openingMatched = false;
@@ -3974,7 +4119,11 @@ function pushNewCabellBaseShellWithStairOpening(
       && Math.abs(length - openingFrame.length) <= 0.08;
 
     if (!isOpening) {
-      pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, wallHeight, BRICK);
+      if (measuredTopProfile) {
+        pushProfiledShellEdge(solid, index, a[0], a[1], c[0], c[1], -skirtDepth, measuredTopProfile, BRICK);
+      } else {
+        pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, wallHeight, BRICK);
+      }
       pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, 0.62, BRICK_DARK, -0.045);
       continue;
     }
@@ -3990,15 +4139,34 @@ function pushNewCabellBaseShellWithStairOpening(
     // Narrow full-height masonry returns survive at both ends. Between them the
     // connector wall is genuinely open from the sill/base transition to the
     // eave-height head; only low masonry and the head band remain in the plane.
-    pushShellEdgeQuad(solid, a[0], a[1], openAx, openAz, -skirtDepth, wallHeight, BRICK);
-    pushShellEdgeQuad(solid, openCx, openCz, c[0], c[1], -skirtDepth, wallHeight, BRICK);
-    pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, -skirtDepth, opening.y0, BRICK);
-    pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, opening.y1, wallHeight, BRICK);
+    if (measuredTopProfile) {
+      const openT0 = Math.max(0, Math.min(1, (Math.hypot(openAx - a[0], openAz - a[1]) / length)));
+      const openT1 = Math.max(0, Math.min(1, (Math.hypot(openCx - a[0], openCz - a[1]) / length)));
+      pushProfiledShellEdge(solid, index, a[0], a[1], c[0], c[1], -skirtDepth, measuredTopProfile, BRICK, 0, 0, openT0);
+      pushProfiledShellEdge(solid, index, a[0], a[1], c[0], c[1], -skirtDepth, measuredTopProfile, BRICK, 0, openT1, 1);
+      pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, -skirtDepth, opening.y0, BRICK);
+      pushShellEdgeSlopedQuad(
+        solid,
+        openAx,
+        openAz,
+        openCx,
+        openCz,
+        opening.y1,
+        Math.max(opening.y1, measuredTopProfile.heightAtEdge(index, openT0)),
+        Math.max(opening.y1, measuredTopProfile.heightAtEdge(index, openT1)),
+        BRICK,
+      );
+    } else {
+      pushShellEdgeQuad(solid, a[0], a[1], openAx, openAz, -skirtDepth, wallHeight, BRICK);
+      pushShellEdgeQuad(solid, openCx, openCz, c[0], c[1], -skirtDepth, wallHeight, BRICK);
+      pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, -skirtDepth, opening.y0, BRICK);
+      pushShellEdgeQuad(solid, openAx, openAz, openCx, openCz, opening.y1, wallHeight, BRICK);
+    }
     // The existing darker base band remains continuous because the aperture
     // starts above it; it is outward-offset exactly as in the shared shell.
     pushShellEdgeQuad(solid, a[0], a[1], c[0], c[1], -skirtDepth, 0.62, BRICK_DARK, -0.045);
   }
-  pushPolygonCap(solid, shellRing, undefined, wallHeight + 0.015, ROOF_MEMBRANE);
+  if (!measuredTopProfile) pushPolygonCap(solid, shellRing, undefined, wallHeight + 0.015, ROOF_MEMBRANE);
   return { openingMatched, openingAdditionalTriangles: openingMatched ? 6 : 0 };
 }
 
@@ -4521,6 +4689,15 @@ export function buildNewCabellLandmark(
   const northStairSegment = [...courtyardHorizontal].sort((a, b) => a.plane - b.plane)[0];
   const stairFrame = northStairSegment ? frameForSegment(plan, northStairSegment) : undefined;
   const glazedBayControls = stairFrame ? newCabellGlazedBayControls(stairFrame) : undefined;
+  const outerOriginElevation = newCabellOuterOriginElevationMeters(terrain);
+  // Landmark geometry is authored in the parent-pad frame even when a
+  // terrainless structural probe cannot measure that pad. The immutable probe
+  // fallback is the R5LAZSCAN0 production pad snapshot; live terrain still
+  // recomputes the pad/provenance chain rather than freezing it.
+  const measuredPadBase = terrain ? pad.base : -15.821375;
+  const terminationVerticalOffset = NEWCABELL_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y - (outerOriginElevation + measuredPadBase);
+  const measuredWallTopProfile = createNewCabellTerminationProfile(ring, cx, cz, Infinity, terminationVerticalOffset);
+  const lowerWallTopProfile = createNewCabellTerminationProfile(ring, cx, cz, LIDAR_EAVE_HEIGHT, terminationVerticalOffset);
   const shellConstruction = pushNewCabellBaseShellWithStairOpening(
     solid,
     ring,
@@ -4528,20 +4705,31 @@ export function buildNewCabellLandmark(
     Math.max(1.8, pad.skirtDepth),
     stairFrame,
     glazedBayControls,
+    lowerWallTopProfile,
   );
+  for (let edgeIndex = 0; edgeIndex < ring.length; edgeIndex += 1) {
+    const a = ring[edgeIndex]!;
+    const c = ring[(edgeIndex + 1) % ring.length]!;
+    pushProfiledClosureStripEdge(solid, edgeIndex, a[0], a[1], c[0], c[1], LIDAR_EAVE_HEIGHT, measuredWallTopProfile, BRICK);
+  }
   let glazedBay = { bayCount: 0, continuousGlassSheets: 0, interiorDepthMeters: 0 };
   let glazedBayTriangles = 0;
 
-  pushBaseAndEaveBands(solid, plan, rhythmSegments);
-  const rhythm = pushContinuousBayRhythm(solid, glazing, plan, rhythmSegments, entranceU, (segment, coordinate, floor) => {
+  const upperFacadeDetailSolid = createSink();
+  const upperFacadeDetailGlazing = createSink();
+  pushBaseAndEaveBands(upperFacadeDetailSolid, plan, rhythmSegments);
+  const rhythm = pushContinuousBayRhythm(upperFacadeDetailSolid, upperFacadeDetailGlazing, plan, rhythmSegments, entranceU, (segment, coordinate, floor) => {
     if (segment.orientation !== "horizontal" || segment.outward <= 0) return false;
     if (floor === 0 && Math.abs(coordinate - entranceU) < 4.2) return true;
     if (floor === FLOOR_COUNT - 1 && Math.abs(coordinate - entranceU) < 5.4) return true;
     if (floor === FLOOR_COUNT - 1 && (Math.abs(coordinate - terraceWestU) < 2.85 || Math.abs(coordinate - terraceEastU) < 2.85)) return true;
     return false;
   });
+  appendSinkTrianglesBelowNewCabellTermination(solid, upperFacadeDetailSolid, measuredWallTopProfile);
+  appendSinkTrianglesBelowNewCabellTermination(glazing, upperFacadeDetailGlazing, measuredWallTopProfile);
 
-  const roofscape = pushMeasuredRoofscape(solid, plan);
+  const measuredRoofTriangles = pushNewCabellMeasuredRoofscape(solid, cx, cz, measuredPadBase, outerOriginElevation, ROOF_SLATE);
+  const roofscape = { count: 7, q80Masses: 0, triangles: measuredRoofTriangles };
 
   if (entranceSegment) {
     pushSouthEntrance(solid, glazing, frameForSegment(plan, entranceSegment));
@@ -4560,17 +4748,6 @@ export function buildNewCabellLandmark(
     glazedBayTriangles = solid.triangleCount + glazing.triangleCount + transparentCurtainGlazing.triangleCount - beforeGlazedBayTriangles;
     courtyardRecessedEntryPortals = 1;
 
-    const penthouseWidth = 6.4;
-    const penthouseDepth = 4.4;
-    const penthouseCenterV = northStairSegment.plane + 3.0;
-    const penthouseRing = centeredUvRect(plan, entranceU, penthouseCenterV, penthouseWidth, penthouseDepth);
-    pushExtrudedWalls(solid, penthouseRing, LIDAR_ROOF_Q80_HEIGHT - 0.22, LIDAR_PEAK_HEIGHT, BRICK_DARK);
-    pushPolygonCap(solid, penthouseRing, undefined, LIDAR_PEAK_HEIGHT, ROOF_MEMBRANE);
-    const penthouseFace = horizontalFrame(plan, entranceU, penthouseCenterV - penthouseDepth / 2 - 0.012, penthouseWidth, -1);
-    pushPanel(glazing, penthouseFace, 0, 25.35, 2.75, 2.35, 0.065, GLASS, 0.66);
-    for (const along of [-1.42, 0, 1.42]) {
-      pushPanel(solid, penthouseFace, along, 25.35, 0.07, 2.42, 0.09, TRIM_WHITE, 0.95);
-    }
   }
 
   const courtyardLandscape = buildCourtyardLandscape(solid, cx, cz, pad.base, terrain);
@@ -4723,12 +4900,14 @@ export function buildNewCabellLandmark(
     measuredMassing: true,
     measuredLowerWallEaveBand: true,
     uniformUpperWallPlate: false,
-    localizedUpperRoofMasses: roofscape.count,
-    roofQ80HeightMasses: roofscape.q80Masses,
-    localizedStairPenthousePeakMass: true,
+    measuredLazRoofPlanes: roofscape.count,
+    measuredLazRoofFaces: 9,
+    measuredLazRoofTriangles: roofscape.triangles,
+    measuredWalltopTerminationKnots: 148,
+    localizedUpperRoofMasses: 0,
+    roofQ80HeightMasses: 0,
+    localizedStairPenthousePeakMass: false,
     lidarEaveMeters: LIDAR_EAVE_HEIGHT,
-    lidarRoofQ80Meters: LIDAR_ROOF_Q80_HEIGHT,
-    lidarPeakMeters: LIDAR_PEAK_HEIGHT,
     continuousBayFacades: rhythm.length,
     continuousPunchedWindows: punchedWindows,
     walkingScaleWindowReveals: rhythm.reduce((sum, item) => sum + item.walkingScaleReveals, 0),
@@ -4753,21 +4932,22 @@ export function buildNewCabellLandmark(
       lidar: {
         buildingId: "w339366929",
         eaveMeters: LIDAR_EAVE_HEIGHT,
-        roofQ80Meters: LIDAR_ROOF_Q80_HEIGHT,
-        peakMeters: LIDAR_PEAK_HEIGHT,
-        note: "Lane-brief LiDAR extraction used as the measured height control; tile was not re-derived in this lane.",
+        planeCount: 7,
+        roofFaceCount: 9,
+        walltopKnotCount: 148,
+        note: "R5LAZSCAN0 USGS plane segmentation and walltop termination evidence supersede the earlier scalar q80/peak roof approximation; plane equations are preserved without vertical retuning.",
       },
       measured: [
-        "full footprint wall plate terminates at the 18.52 m eave band",
-        "localized slate hip roof masses rise toward the 23.79 m q80 control",
-        "only the central stair penthouse reaches the 27.10 m peak control",
+        "seven measured LAZ roof planes are emitted as nine mutually exclusive ownership faces without vertical retuning",
+        "piecewise walltop termination preserves flat eaves flat and measured gable/rake profiles sloped",
+        "the uniform 27.2 m packed slab and unmeasured rooftop penthouse are suppressed for this shell",
         "courtyard stair centerlines/widths preserve OSM ways w879956820 and w879956822; w879956820 keeps its measured switchback vertices",
         "short north footway connector w879956818 preserves both measured vertices and uses a narrow retained construction profile into the curved walkway junction",
         "west upper footway connectors w879956826 and w879956827 preserve their measured vertices as narrow stair-landing walking links",
         "west guard mesh/frame centerline preserves all three measured vertices of barrier w879956823 inside its existing 0.4 m collision envelope; glazed-entry handrail centerlines/endpoints preserve measured stair w879956817 width and straight run without transferring walking-surface ownership",
       ],
       inferred: [
-        "roof partition lines are inferred from the concave OSM footprint rather than a surveyed roof plan",
+        "roof-face ownership is derived from measured seam-line arrangement and LAZ majority support; sparse/zero-coverage connector walltop runs use explicitly classified conservative interpolation rather than independent measurement",
         "punched-window rhythm is a regularized six-tier inferred bay system, not a window-by-window survey",
         "full-height shallow brick bay piers are inferred masonry depth structure; their 0.22 m projection is a walking-scale design derivation, not a surveyed dimension",
         "terrace rail and porch profiles are restrained representations of documented renovation elements",
