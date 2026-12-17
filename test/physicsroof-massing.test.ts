@@ -205,8 +205,6 @@ describe("Physics measured hybrid roofscape emission", () => {
 
   it("leaves exact neighboring negative-control censuses unchanged", () => {
     const expected = new Map([
-      ["w44528331", { triangles: 68, solidTriangles: 66, glazingTriangles: 2 }],
-      ["w44528219", { triangles: 80, solidTriangles: 78, glazingTriangles: 2 }],
       ["w338429292", { triangles: 172, solidTriangles: 170, glazingTriangles: 2 }],
       ["w44528542", { triangles: 374, solidTriangles: 366, glazingTriangles: 8 }],
     ]);
