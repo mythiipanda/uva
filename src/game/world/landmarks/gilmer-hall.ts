@@ -3,10 +3,15 @@ import type { Vec2, WorldBuilding } from "@/types/world";
 import { BRICK, BRICK_DARK, COLUMN_WHITE, GLASS, ROOF_DARK, STONE, TRIM_WHITE } from "../../materials/palette";
 import type { WorldMaterials } from "../../render/materials";
 import { createSink } from "../../render/merge";
-import { pushExtrudedWalls, pushPolygonCap } from "../extrude";
-import { ensureCCW } from "../geo";
+import { pushExtrudedWalls } from "../extrude";
 import { measureTerrainPad, type TerrainSampler } from "../terrain-sampler";
 import { pushBeamBetween } from "./classical";
+import {
+  appendSinkTrianglesBelowGilmerTermination,
+  createGilmerTerminationProfile,
+  pushGilmerMeasuredRoofscape,
+  pushGilmerPiecewiseOuterWall,
+} from "../gilmerroof-massing";
 import {
   collectFacadeEdges,
   directionalEdge,
@@ -24,7 +29,6 @@ const RENOVATED_GLASS = 0x395f66;
 const SOLAR_ALUMINUM = 0xc8c5b9;
 const ADDITION_LIMESTONE = 0xd7d0bf;
 const ENTRY_DARK = 0x1e2b30;
-const ROOF_UNIT = 0x4a5359;
 const WEST_BOUNDARY_U = -50;
 const EAST_BOUNDARY_U = 40;
 
@@ -69,10 +73,6 @@ function uvOf(frame: GilmerFrame, point: readonly number[]): [number, number] {
   return [point[0]! * frame.ux + point[1]! * frame.uz, point[0]! * frame.vx + point[1]! * frame.vz];
 }
 
-function xzOf(frame: GilmerFrame, u: number, v: number): Vec2 {
-  return [u * frame.ux + v * frame.vx, u * frame.uz + v * frame.vz];
-}
-
 function uvExtents(frame: GilmerFrame, ring: readonly Vec2[]): UvExtents {
   let minU = Infinity;
   let maxU = -Infinity;
@@ -86,37 +86,6 @@ function uvExtents(frame: GilmerFrame, ring: readonly Vec2[]): UvExtents {
     maxV = Math.max(maxV, v);
   }
   return { minU, maxU, minV, maxV };
-}
-
-function clipAgainstU(points: readonly [number, number][], limit: number, keepGreater: boolean): [number, number][] {
-  if (points.length === 0) return [];
-  const inside = (u: number): boolean => (keepGreater ? u >= limit : u <= limit);
-  const crossing = (a: readonly [number, number], b: readonly [number, number]): [number, number] => {
-    const t = (limit - a[0]) / (b[0] - a[0]);
-    return [limit, a[1] + (b[1] - a[1]) * t];
-  };
-  const out: [number, number][] = [];
-  for (let i = 0; i < points.length; i += 1) {
-    const current = points[i]!;
-    const next = points[(i + 1) % points.length]!;
-    const currentInside = inside(current[0]);
-    const nextInside = inside(next[0]);
-    if (currentInside) out.push(current);
-    if (currentInside !== nextInside) out.push(crossing(current, next));
-  }
-  return out;
-}
-
-function uvSlice(frame: GilmerFrame, ring: readonly Vec2[], minU: number, maxU: number): Vec2[] {
-  let points = ring.map((point) => uvOf(frame, point));
-  if (Number.isFinite(minU)) points = clipAgainstU(points, minU, true);
-  if (Number.isFinite(maxU)) points = clipAgainstU(points, maxU, false);
-  if (points.length < 3) return [];
-  return ensureCCW(points.map(([u, v]) => xzOf(frame, u, v)));
-}
-
-function uvRing(frame: GilmerFrame, u0: number, v0: number, u1: number, v1: number): Vec2[] {
-  return [xzOf(frame, u0, v0), xzOf(frame, u1, v0), xzOf(frame, u1, v1), xzOf(frame, u0, v1)];
 }
 
 function edgeU(frame: GilmerFrame, edge: FacadeFrame): number {
@@ -250,29 +219,6 @@ function addWestEntry(solid: Sink, glazing: Sink, frame: GilmerFrame, edges: rea
   pushBoxFrame(solid, face, 0, 0.01, width - 0.35, 0.3, 0.02, 0.16, STONE);
 }
 
-function addRoofUnit(solid: Sink, frame: GilmerFrame, u: number, v: number, width: number, depth: number, y0: number, y1: number): void {
-  const ring = uvRing(frame, u - width / 2, v - depth / 2, u + width / 2, v + depth / 2);
-  pushExtrudedWalls(solid, ring, y0, y1, ROOF_UNIT);
-  pushPolygonCap(solid, ring, undefined, y1, ROOF_DARK);
-}
-
-function addParapetCoping(
-  solid: Sink,
-  frame: GilmerFrame,
-  edges: readonly FacadeFrame[],
-  lowY: number,
-  highY: number,
-): void {
-  for (const edge of edges) {
-    if (edge.length < 1.2) continue;
-    const u = edgeU(frame, edge);
-    const y = (u < WEST_BOUNDARY_U || u > EAST_BOUNDARY_U ? highY : lowY) - 0.055;
-    const a = facadePoint(edge, -edge.length / 2 + 0.04, 0.02);
-    const b = facadePoint(edge, edge.length / 2 - 0.04, 0.02);
-    pushBeamBetween(solid, [a[0], y, a[1]], [b[0], y, b[1]], 0.16, u > EAST_BOUNDARY_U ? ADDITION_LIMESTONE : COLUMN_WHITE);
-  }
-}
-
 export function buildGilmerHallLandmark(
   group: THREE.Group,
   position: readonly [number, number],
@@ -293,24 +239,23 @@ export function buildGilmerHallLandmark(
 
   const solid = createSink();
   const glazing = createSink();
+  const detailSolid = createSink();
+  const detailGlazing = createSink();
+  // R5GILMERROOF1: the packed 8.3m/two-level massing is only a conservative
+  // unresolved-edge fallback. Reliable facade termination is piecewise measured
+  // LAZ walltop ownership in the unchanged shell XY, so the primary brick wall
+  // rises or drops edge-by-edge instead of carrying the old uniform cap lines.
+  const terminationProfile = createGilmerTerminationProfile(localOuter, cx, cz, pad.base, terrain, lowY);
 
-  pushExtrudedWalls(solid, localOuter, -skirtDepth, lowY, BRICK, -0.012);
+  pushGilmerPiecewiseOuterWall(solid, localOuter, -skirtDepth, terminationProfile, BRICK, -0.012);
   pushExtrudedWalls(solid, localOuter, -skirtDepth, 0.72, BRICK_DARK, -0.045);
-  pushPolygonCap(solid, localOuter, undefined, lowY + 0.01, ROOF_DARK);
-
-  const westUpper = uvSlice(frame, localOuter, extents.minU - 0.1, WEST_BOUNDARY_U);
-  const eastUpper = uvSlice(frame, localOuter, EAST_BOUNDARY_U, extents.maxU + 0.1);
-  for (const ring of [westUpper, eastUpper]) {
-    if (ring.length < 3) continue;
-    pushExtrudedWalls(solid, ring, lowY - 0.02, highY, BRICK, -0.006);
-    pushPolygonCap(solid, ring, undefined, highY + 0.012, ROOF_DARK);
-  }
+  pushGilmerMeasuredRoofscape(solid, cx, cz, pad.base, terrain, ROOF_DARK, BRICK_DARK);
 
   const northCurtainEdges = edges.filter((edge) => {
     const u = edgeU(frame, edge);
     return edge.length > 5 && edge.nz < -0.58 && u > WEST_BOUNDARY_U + 3 && u < EAST_BOUNDARY_U + 1;
   });
-  for (const edge of northCurtainEdges) addSolarCurtainWall(solid, glazing, edge, lowY);
+  for (const edge of northCurtainEdges) addSolarCurtainWall(detailSolid, detailGlazing, edge, lowY);
 
   const gradeAt = terrain
     ? (x: number, z: number): number => terrain.sampleHeight(cx + x, cz + z) - pad.base
@@ -319,22 +264,25 @@ export function buildGilmerHallLandmark(
   for (const edge of edges) {
     const u = edgeU(frame, edge);
     if (edge.length > 8 && edge.nz > 0.58 && u > WEST_BOUNDARY_U - 30 && u < EAST_BOUNDARY_U + 15) {
-      addSouthCommonsGlazing(solid, glazing, edge, southSequence, gradeAt);
+      addSouthCommonsGlazing(detailSolid, detailGlazing, edge, southSequence, gradeAt);
       southSequence += 1;
     }
   }
 
   for (const edge of edges) {
-    if (edge.length > 6 && edgeU(frame, edge) < WEST_BOUNDARY_U - 1) addWestVerticalSlots(solid, glazing, edge);
+    if (edge.length > 6 && edgeU(frame, edge) < WEST_BOUNDARY_U - 1) addWestVerticalSlots(detailSolid, detailGlazing, edge);
   }
 
-  addCurvedAdditionCue(solid, glazing, frame, edges, highY);
-  addWestEntry(solid, glazing, frame, edges);
-  addParapetCoping(solid, frame, edges, lowY, highY);
+  addCurvedAdditionCue(detailSolid, detailGlazing, frame, edges, highY);
+  addWestEntry(detailSolid, detailGlazing, frame, edges);
 
-  const centerV = (extents.minV + extents.maxV) / 2;
-  addRoofUnit(solid, frame, -18, centerV + 5, 8.2, 4.1, lowY + 0.02, artifactHeight - 0.18);
-  addRoofUnit(solid, frame, 14, centerV + 4, 6.4, 3.4, lowY + 0.02, artifactHeight - 0.24);
+  // Additive renovation/photographic facade cues are retained only where the
+  // measured walltop is high enough to own them. Uniform parapet beams, flat
+  // low/high caps, and the two invented roof units are deliberately absent;
+  // measured membrane, cap/coping strips, and wall-backed transitions above
+  // replace that procedural roofscape.
+  appendSinkTrianglesBelowGilmerTermination(solid, detailSolid, terminationProfile);
+  appendSinkTrianglesBelowGilmerTermination(glazing, detailGlazing, terminationProfile);
 
   finishLandmark(
     group,
@@ -357,9 +305,11 @@ export function buildGilmerHallLandmark(
       curvedPostmodernAdditionMass: true,
       palladianAdditionWindowCue: true,
       flatLaboratoryRoofscape: true,
+      measuredLazRoofscape: true,
+      piecewiseMeasuredWalltopTermination: true,
       levelsDerivedHeightEvidence: true,
-      measuredHeightEvidence: false,
-      uncertainty: "height is the OSM levels-derived 8.3 m artifact value rather than a measured roof height; renovation floor-area figures imply additional below-grade or interconnected-building area and are not treated as height evidence",
+      measuredHeightEvidence: true,
+      uncertainty: "the upper roofscape and reliable walltop termination are USGS LAZ-measured; the OSM levels-derived 8.3 m artifact remains only as the conservative unresolved-edge fallback, and renovation floor-area figures imply additional below-grade or interconnected-building area that is not treated as height evidence",
     },
     [
       "OpenStreetMap way/44528558 — measured university-building footprint, name=Gilmer Hall, building:levels=2, and levels-derived 8.3 m artifact height",
@@ -367,19 +317,20 @@ export function buildGilmerHallLandmark(
       "https://sah-archipedia.org/buildings/VA-01-CH31 — SAH Archipedia Gilmer Hall entry: original Life Sciences Building, pierced concrete-block screen, 1984-1987 R. M. Kliment and Frances Halsband addition with bold curving front and Palladian window terminating the McCormick Road dormitory axis",
       "https://perkinswill.com/project/university-of-virginia-gilmer-hall-renovation/ — Perkins&Will renovation page and photographs: 2017-2022 gut renovation, 220,000 sq ft project size, LEED Silver, replacement of opaque concrete-unit screen walls with low-e ultra-clear insulating glass, north laboratory face along McCormick Road, south public promenade/entrances, multi-story commons/atria, and aluminum solar-shading screen",
       "in-repo world artifact for w44528558 — measured composite footprint, terrain pad, brick/hipped generic classification retained only as lower-confidence context, and 8.3 m levels-derived height envelope",
+      ".artifacts/orchestrate/uva/r5gilmerev0 — USGS LAZ measured 49-plane flat/multi-level roofscape, wall-backed vertical transitions, and piecewise walltop termination evidence used by R5GILMERROOF1",
     ],
     {
-      evidenceQuality: "measured-osm-footprint-plus-preservation-inventory-and-renovation-photographs; height-envelope-levels-derived",
+      evidenceQuality: "measured-osm-footprint-and-usgs-laz-roofscape-plus-preservation-inventory-and-renovation-photographs; unresolved edges use levels-derived lower fallback",
       provenance: {
-        measured: "OSM way footprint, building identity/name, two-level tag, levels-derived artifact height, collision-independent source massing, and terrain pad",
+        measured: "OSM way footprint, building identity/name, two-level tag, collision-independent source massing, terrain pad, and the R5GILMEREV0 USGS LAZ roof-plane/walltop termination measurements",
         derived: "dominant laboratory-bar facade frame, west/central/east decomposition of the irregular composite footprint, north versus south facade orientation, terrain skirt depth, and curved-ended addition reading",
-        inferred: "retention of the 8.3 m artifact height as the maximum parapet envelope; low-slope laboratory roofscape; broad north low-e curtain wall; brick end masses; west entrance; terrain-keyed south promenade commons entrances and their multi-story downhill glazing extent; roof-service volumes",
-        authoredDesign: "low-poly solar-fin spacing, pale coping/stringcourse profiles, Palladian window abstraction, window mullions, canopy slabs, entrance steps, and simplified mechanical roof units",
+        inferred: "retention of the 8.3 m artifact height only as the unresolved-edge fallback; broad north low-e curtain wall; brick end masses; west entrance; terrain-keyed south promenade commons entrances and their multi-story downhill glazing extent",
+        authoredDesign: "low-poly solar-fin spacing, Palladian window abstraction, window mullions, canopy slabs, and entrance steps",
         uncertainty: [
-          "w44528558 is not present in the in-repo measured-height evidence, so its 8.3 m height is levels-derived; the renovation project's 220,000 sq ft size conflicts with a simple two-level reading of the measured footprint and is documented here as unresolved rather than silently converted into extra floors",
+          "the packed 8.3 m levels-derived height is falsified as a universal roof datum and is retained only as the conservative lower treatment for the explicitly rejected southwest/south termination run; the renovation project's 220,000 sq ft size conflicts with a simple two-level reading of the measured footprint and is documented here as unresolved rather than silently converted into extra floors",
           "the exact boundary between the original 1960s science building and the 1984-1987 addition is not dimensioned in the sources; the curved eastern end is modeled from the measured footprint and photographic/massing evidence",
           "the current exterior replaces much of the original opaque concrete-block screen with glass; vertical aluminum fins intentionally preserve a low-poly memory of the earlier screen rhythm without claiming exact historic spacing",
-          "entrance positions, fin spacing, parapet coping, roof equipment, mullion layout, and the Palladian-window surround are simplified/inferred because no measured elevations or CAD drawings are in scope",
+          "entrance positions, fin spacing, mullion layout, and the Palladian-window surround are simplified/inferred because no measured elevations or CAD drawings are in scope; no unmeasured roof equipment or uniform coping is emitted",
           "the undulating auditorium wall is documented as character-defining but is not separately modeled beyond the measured curved/irregular massing because its precise plan location is uncertain",
         ],
         terrainFit: {
@@ -387,9 +338,9 @@ export function buildGilmerHallLandmark(
           padMin: pad.min,
           padMax: pad.max,
           skirtDepth,
-          wallTopY: highY,
+          wallTopY: terminationProfile.maximumY,
           artifactHeightMeters: artifactHeight,
-          modeledRoofPeakY: artifactHeight,
+          modeledRoofPeakY: terminationProfile.maximumY,
           uvWidthMeters: extents.maxU - extents.minU,
           uvDepthMeters: extents.maxV - extents.minV,
         },
