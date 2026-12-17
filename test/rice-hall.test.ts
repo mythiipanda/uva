@@ -120,8 +120,12 @@ describe("Rice Hall landmark reconstruction", () => {
       briseSoleilLevels: 5,
       entranceOnEngineersWay: true,
       glassStairTower: true,
-      sweptRoofCanopy: true,
-      mechanicalPenthouse: true,
+      sweptRoofCanopy: false,
+      mechanicalPenthouse: false,
+      measuredTiltedPanelCanopy: true,
+      measuredLowerFlatRoof: true,
+      measuredUpperDeckAndCaps: true,
+      northeastOpenCourtUnroofed: true,
       riceHallSign: true,
       dome: false,
       pediment: false,
@@ -157,7 +161,7 @@ describe("Rice Hall landmark reconstruction", () => {
       bounds.union(child.geometry.boundingBox!);
     });
     expect(bounds.min.y).toBeLessThanOrEqual(-1.55);
-    expect(bounds.max.y).toBeGreaterThan(17.8);
+    expect(bounds.max.y).toBeGreaterThan(17.0);
     materials.dispose();
   });
 });
