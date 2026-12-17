@@ -99,6 +99,24 @@ import {
   isGraduateCourtMassingBuilding,
   pushGraduateCourtMeasuredMassing,
 } from "./graduatecourt-massing";
+import {
+  THORNTON_NESTED_UPPER_WALLPLATE_LOCAL_Y,
+  THORNTON_OUTER_LOWER_ENVELOPE_HEIGHT_METERS,
+  THORNTON_PARENT_MEASURED_COURTYARD,
+  THORNTON_PARENT_MEASURED_FOOTPRINT,
+  isThorntonMeasuredRoofParent,
+  isThorntonPartUnionNestedPart,
+  pushThorntonMeasuredRoofscape,
+  thorntonOuterOriginElevationMeters,
+  thorntonOuterShellPadBaseY,
+} from "./thornton-part-union";
+import {
+  createThorntonNestedUpperWallTopProfile,
+  createThorntonTerminationProfile,
+  THORNTON_NESTED_TRANSITION_MEASURED_LOWER_BOTTOM_LOCAL_Y,
+  THORNTON_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y,
+  type ThorntonWallTopProfile,
+} from "./thornton-walltop-termination";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -208,6 +226,38 @@ function appendSinkTrianglesAboveY(target: GeometrySink, source: GeometrySink, m
 function appendSinkTrianglesBelowY(target: GeometrySink, source: GeometrySink, maximumY: number): void {
   for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
     const offset = triangle * 9;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
+/** Append complete additive facade/detail triangles only where every vertex is
+ * below the measured Thornton termination line nearest in plan. Whole-triangle
+ * ownership avoids clipping trim into invented partial fragments; the piecewise
+ * encoded wall itself remains continuous below the measured termination. */
+function appendSinkTrianglesBelowThorntonTermination(
+  target: GeometrySink,
+  source: GeometrySink,
+  outerProfile: ThorntonWallTopProfile,
+  courtyardProfile?: ThorntonWallTopProfile,
+): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
+    const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
+    const outer = outerProfile.projectPoint([x, z]);
+    const courtyard = courtyardProfile?.projectPoint([x, z]);
+    const useCourtyard = courtyard !== undefined && courtyard.lateralDistanceMeters < outer.lateralDistanceMeters;
+    const profile = useCourtyard ? courtyardProfile! : outerProfile;
+    const projection = useCourtyard ? courtyard! : outer;
+    const maximumY = profile.heightAtRingDistance(projection.ringDistanceMeters) + 0.08;
     if (
       (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
       || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
@@ -353,6 +403,12 @@ export function pushBuilding(
   // cap plus one flat-topped upper roofscape rather than upper point pyramids.
   const wilsonLowerEnvelope = isWilsonLowerEnvelopeBuilding(building.id);
   const nestedWilsonPart = isWilsonPartUnionNestedPart(building.id);
+  // R5THORNTONROOF2: Thornton uses the same nested-part union discipline, but
+  // the falsified generic hip family is replaced once at parent-cluster level by
+  // the measured 44-plane LAZ roofscape. The nested high wing owns only upper
+  // exterior walls and emits no second independent roof.
+  const thorntonMeasuredRoofParent = isThorntonMeasuredRoofParent(building.id);
+  const nestedThorntonPart = isThorntonPartUnionNestedPart(building.id);
   // World-pack buildings expose footprint/holes through prototype getters for
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
@@ -378,7 +434,9 @@ export function pushBuilding(
     ? BOOKSTORE_NESTED_UPPER_WALLPLATE_LOCAL_Y
     : nestedWilsonPart
       ? WILSON_NESTED_UPPER_WALLPLATE_LOCAL_Y
-      : graduateHotelMassing
+      : nestedThorntonPart
+        ? THORNTON_NESTED_UPPER_WALLPLATE_LOCAL_Y
+        : graduateHotelMassing
       ? GRADUATE_HOTEL_LOWER_ENVELOPE_HEIGHT_METERS
       : wilsdorfMassing
         ? WILSDORF_LOWER_ENVELOPE_HEIGHT_METERS
@@ -395,6 +453,14 @@ export function pushBuilding(
                   : graduateCourtMassing
                     ? graduateCourtWallplateLocalY(pad.base)
                     : resolveBuildingHeight(building);
+  const thorntonClusterPadBaseY = thorntonMeasuredRoofParent || nestedThorntonPart ? thorntonOuterShellPadBaseY(terrain) : 0;
+  // The walltop contract knots are stored in the evidence snapshot's pre-pad
+  // datum. Convert them into the live terrain/provenance datum instead of
+  // freezing that snapshot constant; with current production terrain this
+  // correction is exactly zero, and tests pin that equivalence.
+  const thorntonTerminationVerticalOffset = (thorntonMeasuredRoofParent || nestedThorntonPart) && terrain
+    ? THORNTON_WALLTOP_CONTRACT_NAVD88_TO_PRE_PAD_LOCAL_Y - (thorntonOuterOriginElevationMeters(terrain) + thorntonClusterPadBaseY)
+    : 0;
   const solidStart = solid.positions.length;
   const glazingStart = glazing.positions.length;
 
@@ -405,7 +471,7 @@ export function pushBuilding(
   // Retain those vertices so ownership and plan-face derivation stay exact;
   // the ordinary half-meter simplification would move walls across measured
   // part boundaries or collapse Wilson's evidence-bearing roofscape shape.
-  const simple = nestedBookstorePart || nestedWilsonPart ? ring : simplifyRing(ring, epsilon);
+  const simple = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart ? ring : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -422,7 +488,7 @@ export function pushBuilding(
   const frontEdgeIndex = frontage?.chooseEdgeIndex(simple);
   const entranceAnchor = frontEdgeIndex === undefined ? undefined : frontage?.chooseEntranceAnchor(simple, frontEdgeIndex);
   const nestedMaePart = isMaePartUnionNestedPart(building.id);
-  const nestedUnionPart = nestedMaePart || nestedBookstorePart || nestedWilsonPart;
+  const nestedUnionPart = nestedMaePart || nestedBookstorePart || nestedWilsonPart || nestedThorntonPart;
   // Nested MAE/Bookstore/Wilson parts are measured upper massing, not independent
   // lower shells. They consequently have no opening census of their own: the
   // outer measured shell owns every measured entrance and lower facade plane.
@@ -435,14 +501,69 @@ export function pushBuilding(
   }), terrain);
   const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
   const bookstoreUpperEdgeMask = nestedBookstorePart ? bookstoreNestedPartUpperExteriorEdgeMask(building.id, simple) : undefined;
+  // Thornton's nested OSM polygon is not uniformly exterior upper wall: the
+  // walltop evidence falsifies the long boundary-sharing portions as separate
+  // nested walltop ownership because the parent shell/courtyard closure below
+  // already owns those exact measured lines. Edges 0-1 and 3-4 are the measured
+  // high/lower contact connectors; edges 5-6 are the unchanged nested east end
+  // wall needed to keep those connectors physically continuous. Boundary eave
+  // closure is emitted once at the parent shell/courtyard line rather than
+  // duplicated here.
+  const thorntonNestedUpperEdgeMask = nestedThorntonPart
+    ? simple.map((_, edgeIndex) => edgeIndex === 0 || edgeIndex === 1 || edgeIndex === 3 || edgeIndex === 4 || edgeIndex === 5 || edgeIndex === 6)
+    : undefined;
   const wallBottom = nestedMaePart
     ? Math.min(h - 0.05, maeNestedPartUpperShellBottomLocalY(building.id, pad.base, terrain))
     : nestedBookstorePart
       ? BOOKSTORE_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
       : nestedWilsonPart
         ? WILSON_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
-        : -pad.skirtDepth;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask);
+        : nestedThorntonPart
+          ? THORNTON_OUTER_LOWER_ENVELOPE_HEIGHT_METERS
+          : -pad.skirtDepth;
+  // R5THORNTONROOF2: the LAZ walltop evidence falsifies Thornton's uniform
+  // parent plate. The parent remains the lower-envelope owner, so its wall top
+  // is the measured termination height capped at the inherited 8.3m lower
+  // envelope; nested upper-wall ownership handles measured higher terminations.
+  const thorntonOuterWallTopProfile = thorntonMeasuredRoofParent
+    ? createThorntonTerminationProfile(simple, "outerShell", h, thorntonTerminationVerticalOffset)
+    : undefined;
+  // On the two measured high/lower contact clusters, the nested upper wall
+  // continues downward behind the lower roofscape. The adjoining east end-wall
+  // edges 5-6 use the same conservative hidden continuation so the measured
+  // connectors are physically continuous; this lower extension is occluded by
+  // the lower roof rather than a new exposed facade claim.
+  const thorntonNestedWallBottomAtEdge = nestedThorntonPart
+    ? (edgeIndex: number) => edgeIndex === 0 || edgeIndex === 1 || edgeIndex === 3 || edgeIndex === 4 || edgeIndex === 5 || edgeIndex === 6
+      ? THORNTON_NESTED_TRANSITION_MEASURED_LOWER_BOTTOM_LOCAL_Y + thorntonTerminationVerticalOffset
+      : wallBottom
+    : undefined;
+  const thorntonNestedWallTopProfile = nestedThorntonPart
+    ? createThorntonNestedUpperWallTopProfile(simple, THORNTON_PARENT_MEASURED_FOOTPRINT, THORNTON_PARENT_MEASURED_COURTYARD, h, thorntonTerminationVerticalOffset)
+    : undefined;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge);
+  if (thorntonMeasuredRoofParent) {
+    // Above the inherited lower envelope, measured closure belongs at the
+    // unchanged boundary XY. These strips are the vertical roof-to-wall
+    // termination surface: they vanish where the measured eave is at/below
+    // 8.3m and rise to piecewise measured high eaves/gable profiles where the
+    // LAZ evidence places them. They are not a redrawn facade plan or a second
+    // nested shell.
+    pushExtrudedWallsEncoded(
+      solid,
+      simple,
+      h,
+      h,
+      facadeMeta,
+      wallOutsetJitter,
+      1,
+      null,
+      [],
+      [],
+      undefined,
+      createThorntonTerminationProfile(simple, "outerShell", Infinity, thorntonTerminationVerticalOffset),
+    );
+  }
   if (holes) {
     for (const hole of holes) {
       const holeOpeningGridPhases = hole.map((a, index) => {
@@ -453,7 +574,36 @@ export function pushBuilding(
         const b = hole[(index + 1) % hole.length]!;
         return proceduralOpeningEdgeEligible(architectureBuilding, hole, Math.hypot(b[0] - a[0], b[1] - a[1]));
       });
-      pushExtrudedWallsEncoded(solid, hole, -pad.skirtDepth, h, facadeMeta, 0, -1, null, holeOpeningGridPhases, holeProceduralOpeningEdgeEligibility);
+      pushExtrudedWallsEncoded(
+        solid,
+        hole,
+        -pad.skirtDepth,
+        h,
+        facadeMeta,
+        0,
+        -1,
+        null,
+        holeOpeningGridPhases,
+        holeProceduralOpeningEdgeEligibility,
+        undefined,
+        thorntonMeasuredRoofParent ? createThorntonTerminationProfile(hole, "courtyardRing", h, thorntonTerminationVerticalOffset) : undefined,
+      );
+      if (thorntonMeasuredRoofParent) {
+        pushExtrudedWallsEncoded(
+          solid,
+          hole,
+          h,
+          h,
+          facadeMeta,
+          0,
+          -1,
+          null,
+          [],
+          [],
+          undefined,
+          createThorntonTerminationProfile(hole, "courtyardRing", Infinity, thorntonTerminationVerticalOffset),
+        );
+      }
     }
   }
   if (terrain && building.kind !== "landmark" && !building.landmarkId && !nestedUnionPart) {
@@ -471,8 +621,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart) {
     pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
   }
 
@@ -484,27 +634,33 @@ export function pushBuilding(
     // clipping them into invented partial fragments.
     const upperDetailSolid = createSink();
     const upperDetailGlazing = createSink();
-    pushBuildingArchitecture(
-      upperDetailSolid,
-      upperDetailGlazing,
-      architectureBuilding,
-      simple,
-      h,
-      {
-        ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
-        ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
-        ...(holes && holes.length > 0 ? { holes } : {}),
-        openingPlan: null,
-        skipEntrance: true,
-        // Wilson's measured roofscape starts directly at the upper wallplate;
-        // the generic gable/cornice roofline would be an unmeasured intersection
-        // artifact there. Parent Wilson facade roofline behavior is unchanged.
-        ...(nestedWilsonPart ? { skipRoofline: true } : {}),
-        ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
-      },
-    );
-    appendSinkTrianglesAboveY(solid, upperDetailSolid, wallBottom);
-    appendSinkTrianglesAboveY(glazing, upperDetailGlazing, wallBottom);
+    if (!nestedThorntonPart) {
+      pushBuildingArchitecture(
+        upperDetailSolid,
+        upperDetailGlazing,
+        architectureBuilding,
+        simple,
+        h,
+        {
+          ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
+          ...(entranceAnchor === undefined ? {} : { entranceAlongMeters: entranceAnchor.centeredAlongMeters }),
+          ...(holes && holes.length > 0 ? { holes } : {}),
+          openingPlan: null,
+          skipEntrance: true,
+          // Wilson's measured roofscape starts directly at the upper wallplate;
+          // the generic gable/cornice roofline would be an unmeasured intersection
+          // artifact there. Parent Wilson facade roofline behavior is unchanged.
+          ...(nestedWilsonPart ? { skipRoofline: true } : {}),
+          ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
+        },
+      );
+      appendSinkTrianglesAboveY(solid, upperDetailSolid, wallBottom);
+      appendSinkTrianglesAboveY(glazing, upperDetailGlazing, wallBottom);
+    }
+    // Thornton nested ownership is narrower still: only the measured upper
+    // exterior wall planes survive. Its false independent hip, roofline,
+    // chimney/vent, opening, glazing, and lower-shell detail systems all belong
+    // to the suppressed duplicate shell rather than the measured roof cluster.
   } else {
     const architectureOptions = {
       ...(frontEdgeIndex === undefined ? {} : { frontEdgeIndex }),
@@ -520,18 +676,26 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent ? { skipRoofline: true } : {}),
     };
-    if (wilsonLowerEnvelope) {
-      // Wilson's false continuous hip is replaced by the measured lower cap.
-      // Chimneys/vents generated for that removed hip volume must not float
-      // above the cap. Facade, entrance, wall-course, opening, and cornice
-      // fragments below the wall-to-roof intersection are preserved complete.
+    if (wilsonLowerEnvelope || thorntonMeasuredRoofParent) {
+      // Wilson's false continuous hip is replaced by the measured lower cap;
+      // Thornton's false continuous hip is replaced by the measured LAZ plane
+      // roofscape. Chimneys/vents generated for those removed hip volumes must
+      // not float above the measured ownership. Facade, entrance, wall-course,
+      // opening, and cornice fragments below the wall-to-roof intersection are
+      // preserved complete.
       const lowerDetailSolid = createSink();
       const lowerDetailGlazing = createSink();
       pushBuildingArchitecture(lowerDetailSolid, lowerDetailGlazing, architectureBuilding, simple, h, architectureOptions);
-      appendSinkTrianglesBelowY(solid, lowerDetailSolid, h + 0.08);
-      appendSinkTrianglesBelowY(glazing, lowerDetailGlazing, h + 0.08);
+      if (thorntonMeasuredRoofParent && thorntonOuterWallTopProfile) {
+        const thorntonCourtyardWallTopProfile = holes?.[0] ? createThorntonTerminationProfile(holes[0], "courtyardRing", h, thorntonTerminationVerticalOffset) : undefined;
+        appendSinkTrianglesBelowThorntonTermination(solid, lowerDetailSolid, thorntonOuterWallTopProfile, thorntonCourtyardWallTopProfile);
+        appendSinkTrianglesBelowThorntonTermination(glazing, lowerDetailGlazing, thorntonOuterWallTopProfile, thorntonCourtyardWallTopProfile);
+      } else {
+        appendSinkTrianglesBelowY(solid, lowerDetailSolid, h + 0.08);
+        appendSinkTrianglesBelowY(glazing, lowerDetailGlazing, h + 0.08);
+      }
     } else {
       pushBuildingArchitecture(
         solid,
@@ -580,6 +744,9 @@ export function pushBuilding(
   }
   if (nestedWilsonPart) {
     pushWilsonMeasuredRoofscape(solid, simple, h, ROOF_SLATE);
+  }
+  if (thorntonMeasuredRoofParent) {
+    pushThorntonMeasuredRoofscape(solid, pad.base, thorntonOuterOriginElevationMeters(terrain), ROOF_SLATE);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
@@ -651,7 +818,13 @@ export function pushBuilding(
     pushLawnRangeChimneys(solid, building.id, ring, h, roofGeometryStartTriangle);
   }
   if (roofOutcome && onRoofOutcome) onRoofOutcome(roofOutcome);
-  const verticalPadBase = nestedBookstorePart ? bookstoreOuterShellPadBaseY(terrain) : nestedWilsonPart ? wilsonOuterShellPadBaseY(terrain) : pad.base;
+  const verticalPadBase = nestedBookstorePart
+    ? bookstoreOuterShellPadBaseY(terrain)
+    : nestedWilsonPart
+      ? wilsonOuterShellPadBaseY(terrain)
+      : nestedThorntonPart
+        ? thorntonOuterShellPadBaseY(terrain)
+        : pad.base;
   if (verticalPadBase !== 0) {
     for (const [sink, start] of [[solid, solidStart], [glazing, glazingStart]] as const) {
       for (let i = start + 1; i < sink.positions.length; i += 3) sink.positions[i] = (sink.positions[i] ?? 0) + verticalPadBase;
@@ -721,6 +894,8 @@ function pushExtrudedWallsEncoded(
   openingGridPhases: readonly number[] = [],
   proceduralOpeningEdgeEligibility: readonly boolean[] = [],
   exteriorEdgeOwnership: readonly boolean[] = [],
+  piecewiseTopProfile?: ThorntonWallTopProfile,
+  bottomYAtEdge?: (edgeIndex: number) => number,
 ): void {
   const metaR = encodeFacadeShaderColorR(meta.redMeta);
   for (let i = 0; i < ring.length; i += 1) {
@@ -768,7 +943,41 @@ function pushExtrudedWallsEncoded(
         pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
       }
     };
+    // Piecewise walltops are planar vertical strips: along one straight edge the
+    // termination height is linear between measured boundary chainage knots.
+    // Splitting at those knots preserves gable/rake profiles instead of
+    // flattening them, while ordinary buildings keep the original two-triangle
+    // rectangular path because they never pass this optional profile.
+    const pushPiecewiseTopRect = (u0: number, u1: number, rectY0: number, suppressShader: boolean) => {
+      if (!piecewiseTopProfile) return;
+      const edgeT0 = Math.max(0, Math.min(1, (u0 + len / 2) / len));
+      const edgeT1 = Math.max(0, Math.min(1, (u1 + len / 2) / len));
+      const interior = piecewiseTopProfile.breakpointsForEdge(i).filter((t) => t > edgeT0 + 1e-7 && t < edgeT1 - 1e-7);
+      const stops = [edgeT0, ...interior, edgeT1];
+      for (let stop = 0; stop + 1 < stops.length; stop += 1) {
+        const ta = stops[stop]!;
+        const tb = stops[stop + 1]!;
+        if (tb - ta < 1e-7) continue;
+        const ua = -len / 2 + ta * len;
+        const ub = -len / 2 + tb * len;
+        const ya = piecewiseTopProfile.heightAtEdge(i, ta);
+        const yb = piecewiseTopProfile.heightAtEdge(i, tb);
+        if (Math.max(ya, yb) - rectY0 < 1e-5) continue;
+        const startBottom = pointAt(ua, rectY0, suppressShader);
+        const startTop = pointAt(ua, Math.max(rectY0, ya), suppressShader);
+        const endBottom = pointAt(ub, rectY0, suppressShader);
+        const endTop = pointAt(ub, Math.max(rectY0, yb), suppressShader);
+        if (normalSign === 1) {
+          pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, startTop, endTop);
+          pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, endBottom);
+        } else {
+          pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endBottom, endTop);
+          pushEncodedWallTriangle(sink, metaR, nx, nz, startBottom, endTop, startTop);
+        }
+      }
+    };
 
+    const edgeY0 = bottomYAtEdge?.(i) ?? y0;
     const edgePlan = normalSign === 1 ? openingPlan?.edges.find((candidate) => candidate.edgeIndex === i) : undefined;
     const geometricPrimary = edgePlan?.openings.filter((opening) =>
       opening.representation === "applied-geometric" || opening.representation === "deep-geometric"
@@ -792,7 +1001,7 @@ function pushExtrudedWallsEncoded(
         y0Meters: opening.centerYMeters - opening.ownershipHeightMeters / 2,
         y1Meters: opening.centerYMeters + opening.ownershipHeightMeters / 2,
       }));
-      const triangulation = computeSelectiveDepthWallTriangulation(len, y0, y1, ownershipHoles);
+      const triangulation = computeSelectiveDepthWallTriangulation(len, edgeY0, y1, ownershipHoles);
       const vertices = triangulation.vertices.map((vertex) => pointAt(vertex.u, vertex.y, false));
       for (let triangle = 0; triangle + 2 < triangulation.indices.length; triangle += 3) {
         pushEncodedWallTriangle(
@@ -832,8 +1041,10 @@ function pushExtrudedWallsEncoded(
         if (innerY0 - outerY0 > 1e-5) pushRect(innerU0, innerU1, outerY0, innerY0, true);
         if (outerY1 - innerY1 > 1e-5) pushRect(innerU0, innerU1, innerY1, outerY1, true);
       }
+    } else if (piecewiseTopProfile) {
+      pushPiecewiseTopRect(-len / 2, len / 2, edgeY0, false);
     } else {
-      pushRect(-len / 2, len / 2, y0, y1, false);
+      pushRect(-len / 2, len / 2, edgeY0, y1, false);
     }
   }
 }
