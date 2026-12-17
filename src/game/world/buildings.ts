@@ -33,6 +33,12 @@ import {
 } from "./lawn-range-evidence";
 import { pushOrientedBox } from "./landmarks/classical";
 import { MEASURED_BUILDING_HEIGHT_BY_ID } from "./measured-building-evidence";
+import {
+  measuredFlatRoofPlaneFor,
+  measuredFlatRoofPlanePrepadY,
+  measuredFlatRoofWallTopProfiles,
+  pushMeasuredFlatRoofPlaneCap,
+} from "./measured-flat-roof-planes";
 import { applyEngineeringWayFacadeOwnership, engineeringWayOwnershipSpecFor, pushEngineeringWayOwnedDetails } from "./engineering-way-facade-ownership";
 import { isMaePartUnionNestedPart, maeNestedPartUpperShellBottomLocalY } from "./mae-part-union";
 import {
@@ -545,7 +551,8 @@ export function pushBuilding(
   // lazy binary decoding. A plain object spread would sever those getters in
   // the worker path, so the single-building roof override must proxy rather
   // than clone the record.
-  const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id);
+  const measuredFlatRoofPlane = measuredFlatRoofPlaneFor(building.id);
+  const measuredFlatRoofOverride = MEASURED_FLAT_ROOF_EMISSION_OVERRIDE_ID_SET.has(building.id) || measuredFlatRoofPlane !== undefined;
   const emissionBuilding: WorldBuilding = chemistryMassing || clarkMassing || robertsonMassing || wilsdorfMassing || staceyHallMassing || measuredFlatRoofOverride
     ? new Proxy(building, {
         get(target, property, receiver) {
@@ -587,7 +594,9 @@ export function pushBuilding(
                     ? graduateCourtWallplateLocalY(pad.base)
                     : dellMeasuredRoof
                       ? dellNominalWallplateLocalY(building.id, pad.base, terrain)
-                      : resolveBuildingHeight(building);
+                      : measuredFlatRoofPlane
+                        ? measuredFlatRoofPlanePrepadY(building.id, centroid[0], centroid[1], pad.base)
+                        : resolveBuildingHeight(building);
   const thorntonClusterPadBaseY = thorntonMeasuredRoofParent || nestedThorntonPart ? thorntonOuterShellPadBaseY(terrain) : 0;
   // The walltop contract knots are stored in the evidence snapshot's pre-pad
   // datum. Convert them into the live terrain/provenance datum instead of
@@ -611,7 +620,10 @@ export function pushBuilding(
   // turning scan-resolution facade teeth into dozens of unrelated procedural detail
   // triangles while the remapped measured termination retains vertical knots/steps.
   const physicsSimplified = physicsMeasuredRoof ? simplifyRingWithSourceIndices(ring, 0.02) : undefined;
-  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
+  // The contracted simple flat roofs and the Dell measured shells bind the
+  // unchanged OSM shell vertices exactly, including sawteeth. Do not run the
+  // ordinary half-metre simplification across their evidence-bearing perimeter.
+  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
   const holes = building.holes
     ?.map((hole) => ensureCCW(simplifyRing(hole, epsilon)))
     .filter((hole) => hole.length >= 3);
@@ -639,7 +651,10 @@ export function pushBuilding(
     ...(suppressedOpeningEdgeIndices === undefined ? {} : { suppressedOpeningEdgeIndices }),
     ...(lawnRangeEvidence === undefined ? {} : { openingTopReserveMeters: lawnRangeEvidence.openingTopReserveMeters }),
   }), terrain);
-  const wallOutsetJitter = (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
+  // The flat-pair contract's zero horizontal shell movement tolerance also
+  // applies at the wall/roof contact; keep these two walls exactly on the shell
+  // rather than using the ordinary millimetre-scale z-fighting jitter.
+  const wallOutsetJitter = measuredFlatRoofPlane ? 0 : (hashString(`${building.id}:wall-outset`) % 9) * 0.0011;
   const bookstoreUpperEdgeMask = nestedBookstorePart ? bookstoreNestedPartUpperExteriorEdgeMask(building.id, simple) : undefined;
   // Thornton's nested OSM polygon is not uniformly exterior upper wall: the
   // walltop evidence falsifies the long boundary-sharing portions as separate
@@ -684,7 +699,8 @@ export function pushBuilding(
   const mccormickTopProfiles = mccormickMeasuredRoof ? mccormickFacadeTopProfiles(pad.base, terrain) : undefined;
   const physicsTopProfiles = physicsMeasuredRoof && physicsSimplified ? remapPiecewiseProfilesForSimplifiedRing(physicsFacadeTopProfiles(pad.base, terrain), ring, simple, physicsSimplified.sourceIndices) : undefined;
   const dellTopProfiles = dellMeasuredRoof ? dellFacadeTopProfiles(building.id, simple, pad.base, terrain) : undefined;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
+  const measuredFlatTopProfiles = measuredFlatRoofPlane ? measuredFlatRoofWallTopProfiles(building.id, simple, pad.base) : undefined;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, openingPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, measuredFlatTopProfiles ?? mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
   if (thorntonMeasuredRoofParent) {
     // Above the inherited lower envelope, measured closure belongs at the
     // unchanged boundary XY. These strips are the vertical roof-to-wall
@@ -766,7 +782,11 @@ export function pushBuilding(
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
   const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof;
   if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof) {
-    pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
+    if (measuredFlatRoofPlane) {
+      pushMeasuredFlatRoofPlaneCap(solid, building.id, simple, holes, pad.base, ROOF_SLATE);
+    } else {
+      pushPolygonCap(solid, simple, holes, h, emissionBuilding.roof === "flat" || wilsonLowerEnvelope ? ROOF_SLATE : 0x2e3238);
+    }
   }
 
   if (nestedUnionPart) {
@@ -819,7 +839,7 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane ? { skipRoofline: true } : {}),
     };
     if (wilsonLowerEnvelope || thorntonMeasuredRoofParent || dellMeasuredRoof) {
       // Wilson's false continuous hip is replaced by the measured lower cap;
