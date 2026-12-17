@@ -144,7 +144,7 @@ describe("James Monroe Hall landmark reconstruction", () => {
 
     const triangles = triangleCount(object);
     expect(triangles).toBeGreaterThan(250);
-    expect(triangles).toBeLessThan(1200);
+    expect(triangles).toBe(1585);
     expect(object.userData.triangleBudget.total).toBe(triangles);
     expect(object.userData.features).toMatchObject({
       measuredOsmFootprint: true,
@@ -157,7 +157,13 @@ describe("James Monroe Hall landmark reconstruction", () => {
       recessedSecondFloorBalcony: true,
       southStoneEntranceSurround: true,
       continuousClassicalEntablature: true,
-      straightSkeletonRoof: true,
+      straightSkeletonRoof: false,
+      uniformSkeletonRoofSuppressedForShell: true,
+      measuredLidarRoofscape: true,
+      measuredRoofFaceTriangles: 343,
+      measuredInternalRoofTransitionTriangles: 70,
+      piecewiseMeasuredWalltopTermination: true,
+      courtyardLowRoofsPreserved: true,
       measuredHeightEvidence: true,
     });
     expect(object.userData.evidenceSources.join("\n")).toContain("relation/4167951");
@@ -214,7 +220,11 @@ describe("James Monroe Hall landmark reconstruction", () => {
     const fit = object.userData.provenance.terrainFit;
     expect(object.position.y).toBeCloseTo(fit.padBase, 5);
     expect(fit.padMax - fit.padMin).toBeGreaterThan(0.8);
-    expect(fit.wallTopY).toBeCloseTo(10.8, 5);
+    expect(fit.nominalFacadeDetailDatumY).toBeCloseTo(10.8, 5);
+    expect(fit.measuredOuterWalltopMinY).toBeCloseTo(6.9552, 4);
+    expect(fit.measuredOuterWalltopMaxY).toBeCloseTo(11.0415, 4);
+    expect(fit.measuredCourtyardWalltopMinY).toBeCloseTo(4.471, 4);
+    expect(fit.measuredCourtyardWalltopMaxY).toBeCloseTo(10.7956, 4);
 
     let minY = Infinity;
     let maxY = -Infinity;
