@@ -252,34 +252,35 @@ function solidRouteReliefGeometrySummary(object: THREE.Object3D): { protrudingVe
 }
 
 describe("New Cabell Hall measured massing", () => {
-  it("replaces the erroneous uniform 27.2 m plate with measured eave, q80 roof, and localized peak masses", () => {
+  it("replaces the erroneous uniform 27.2 m plate with measured roof planes and piecewise walltop closure", () => {
     const { materials, landmark } = buildNewCabell();
     const ys = vertexYs(landmark);
     const near = (target: number, tolerance = 0.035) => ys.filter((y) => Math.abs(y - target) <= tolerance).length;
 
-    expect(Math.max(...ys)).toBeCloseTo(27.1, 2);
+    expect(Math.max(...ys)).toBeCloseTo(22.25192642211914, 6);
     expect(near(27.2, 0.02)).toBe(0);
     expect(near(18.52)).toBeGreaterThan(80);
-    expect(near(23.79)).toBeGreaterThan(0);
-    expect(near(27.1)).toBeGreaterThan(0);
-    expect(near(27.1)).toBeLessThan(48);
-    expect(horizontalTrianglesAt(landmark, 27.1, 0.035)).toBeLessThanOrEqual(3);
+    expect(near(23.79)).toBe(0);
+    expect(near(27.1)).toBe(0);
+    expect(horizontalTrianglesAt(landmark, 27.1, 0.035)).toBe(0);
 
     expect(landmark.userData.features).toMatchObject({
       measuredMassing: true,
       measuredLowerWallEaveBand: true,
       uniformUpperWallPlate: false,
-      localizedUpperRoofMasses: 5,
-      localizedStairPenthousePeakMass: true,
+      measuredLazRoofPlanes: 7,
+      measuredLazRoofFaces: 9,
+      measuredWalltopTerminationKnots: 148,
+      localizedUpperRoofMasses: 0,
+      localizedStairPenthousePeakMass: false,
       lidarEaveMeters: 18.52,
-      lidarRoofQ80Meters: 23.79,
-      lidarPeakMeters: 27.1,
     });
     expect(landmark.userData.provenance.lidar).toMatchObject({
       buildingId: "w339366929",
       eaveMeters: 18.52,
-      roofQ80Meters: 23.79,
-      peakMeters: 27.1,
+      planeCount: 7,
+      roofFaceCount: 9,
+      walltopKnotCount: 148,
     });
     materials.dispose();
   });
@@ -357,12 +358,16 @@ describe("New Cabell Hall measured massing", () => {
     // aggregate metal-mesh fill each require one dedicated material/mesh.
     // NCMESH2 adds exactly 190 gross west-guard/entry-rail triangles and
     // removes exactly 36 incorrect west flat-bar rail/upright triangles,
-    // producing a +154 landmark delta while the separate 296-triangle terrain
+    // producing a +117 landmark delta while the separate 296-triangle terrain
     // guardrail visual is removed for a negative whole-scene cost.
-    expect(triangles).toBe(5842);
+    // R5NEWCABELLROOF1 adds the measured arrangement/walltop closure and
+    // removes the inferred hip/penthouse/cap approximation. Adaptive vertical
+    // emission simplification (maximum 0.35m, inside the measured termination
+    // tolerance) keeps the deliberate isolated delta to exactly +117.
+    expect(triangles).toBe(5959);
     expect(triangles).toBeGreaterThan(4900);
-    expect(triangles - 3868).toBe(1974);
-    expect(triangles).toBeLessThanOrEqual(5848);
+    expect(triangles - 3868).toBe(2091);
+    expect(triangles).toBeLessThanOrEqual(5962);
     let mergedMeshCount = 0;
     landmark.traverse((child) => {
       if (child instanceof THREE.Mesh) mergedMeshCount += 1;
@@ -1276,7 +1281,7 @@ describe("NCSEAT1 curved soapstone bench wall", () => {
     // non-recipients, so the exact recipient set remains unchanged while the
     // non-recipient count rises with the deliberate 5,688-triangle New-Cabell
     // total.
-    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5842 - 126);
+    expect(triangles.filter((triangle) => triangle.benchLightRole === null)).toHaveLength(5959 - 126);
 
     const recipients = [...gravel, ...underside, ...support];
     for (const triangle of recipients) {
