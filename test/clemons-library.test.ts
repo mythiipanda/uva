@@ -46,7 +46,9 @@ function meshCount(object: THREE.Object3D): number {
 }
 
 interface TriangleInfo {
+  x: number;
   y: number;
+  z: number;
   ny: number;
   area: number;
   glass: boolean;
@@ -63,16 +65,23 @@ function triangleInfos(object: THREE.Object3D, materials: WorldMaterials): Trian
     if (!(child instanceof THREE.Mesh)) return;
     const positions = child.geometry.getAttribute("position");
     const normals = child.geometry.getAttribute("normal");
-    for (let i = 0; i < positions.count; i += 3) {
-      a.fromBufferAttribute(positions, i);
-      b.fromBufferAttribute(positions, i + 1);
-      c.fromBufferAttribute(positions, i + 2);
+    const index = child.geometry.index;
+    const triangleVertexCount = index ? index.count : positions.count;
+    for (let i = 0; i < triangleVertexCount; i += 3) {
+      const ia = index ? index.getX(i) : i;
+      const ib = index ? index.getX(i + 1) : i + 1;
+      const ic = index ? index.getX(i + 2) : i + 2;
+      a.fromBufferAttribute(positions, ia);
+      b.fromBufferAttribute(positions, ib);
+      c.fromBufferAttribute(positions, ic);
       ab.subVectors(b, a);
       ac.subVectors(c, a);
       const cross = ab.cross(ac);
       infos.push({
+        x: (a.x + b.x + c.x) / 3,
         y: (a.y + b.y + c.y) / 3,
-        ny: (normals.getY(i) + normals.getY(i + 1) + normals.getY(i + 2)) / 3,
+        z: (a.z + b.z + c.z) / 3,
+        ny: (normals.getY(ia) + normals.getY(ib) + normals.getY(ic)) / 3,
         area: cross.length() / 2,
         glass: child.material === materials.window,
       });
@@ -124,9 +133,11 @@ describe("Clemons Library landmark reconstruction", () => {
       fourthFloorEntranceLevel: true,
       steppedNorthTerraces: 3,
       freestandingShannonBridgeInvented: false,
+      roofMechanicalCurbs: 0,
+      measuredCompactRoofCurbSupportsOmitted: 2,
     });
     expect(object.userData.evidenceSources.join("\n")).toContain("Clemons Library.JPG");
-    expect(object.userData.provenance.uncertainty.join(" ")).toContain("no single measured building height");
+    expect(object.userData.provenance.uncertainty.join(" ")).toContain("exact stair, planter, railing, skylight-strip");
   });
 
   it("has major horizontal roof and terrace planes rather than a hipped-roof silhouette", () => {
@@ -180,7 +191,7 @@ describe("Clemons Library landmark reconstruction", () => {
     expect(object.position.y).toBeCloseTo(fit.padBase, 5);
     expect(fit.highSideGradeLocal).toBeCloseTo(terrain.sampleHeight(-231.4, -83.1) - fit.padBase, 5);
     expect(fit.entryY).toBeGreaterThan(5.5);
-    expect(fit.highRoofY - fit.entryY).toBeCloseTo(4.32, 5);
+    expect(fit.highRoofY - fit.entryY).toBeCloseTo(4.38, 5);
 
     let minY = Infinity;
     let maxY = -Infinity;
@@ -195,5 +206,76 @@ describe("Clemons Library landmark reconstruction", () => {
     expect(minY).toBeLessThanOrEqual(-fit.skirtDepth + 0.01);
     expect(maxY).toBeLessThan(11.5);
     expect(fit.padMax - fit.padMin).toBeGreaterThan(10);
+  });
+
+  it("matches the measured LAZ elevations, terrace breaks, drops, and open-arm ownership", () => {
+    const materials = createWorldMaterials();
+    const { object } = buildClemons(materials, true);
+    const fit = object.userData.provenance.terrainFit;
+
+    expect(fit.padDatumAbsoluteMetersNavd88).toBeCloseTo(165.3707493, 5);
+    expect(fit.measuredAbsoluteNavd88.highRoof).toBeCloseTo(175.84, 5);
+    expect(fit.measuredAbsoluteNavd88.upperTerrace).toBeCloseTo(171.46, 5);
+    expect(fit.measuredAbsoluteNavd88.middleTerrace).toBeCloseTo(167.6, 5);
+    expect(fit.measuredAbsoluteNavd88.lowerTerrace).toBeCloseTo(163.93, 5);
+    expect(fit.highRoofY).toBeCloseTo(10.4693, 4);
+    expect(fit.upperTerraceY).toBeCloseTo(6.0893, 4);
+    expect(fit.middleTerraceY).toBeCloseTo(2.2293, 4);
+    expect(fit.lowerTerraceY).toBeCloseTo(-1.4407, 4);
+
+    expect(fit.highRoofY - fit.upperTerraceY).toBeCloseTo(4.38, 5);
+    expect(fit.upperTerraceY - fit.middleTerraceY).toBeCloseTo(3.86, 5);
+    expect(fit.middleTerraceY - fit.lowerTerraceY).toBeCloseTo(3.67, 5);
+    expect(fit.firstTerraceRiserV - fit.minV).toBeCloseTo(62.5, 5);
+    expect(fit.secondTerraceRiserV - fit.minV).toBeCloseTo(69.5, 5);
+    const postEntryDepth = fit.maxV - fit.entryV;
+    expect((fit.firstTerraceRiserV - fit.entryV) / postEntryDepth).toBeCloseTo(0.7008, 3);
+    expect((fit.secondTerraceRiserV - fit.entryV) / postEntryDepth).toBeCloseTo(0.844, 3);
+
+    const infos = triangleInfos(object, materials);
+    const broadCapsAt = (y: number) => infos.filter((info) => !info.glass && info.ny > 0.999 && info.area > 40 && Math.abs(info.y - y) < 0.02);
+    const highRoofCaps = broadCapsAt(fit.highRoofY);
+    const upperCaps = broadCapsAt(fit.upperTerraceY);
+    const middleCaps = broadCapsAt(fit.middleTerraceY);
+    const lowerCaps = broadCapsAt(fit.lowerTerraceY);
+    expect(highRoofCaps.reduce((sum, info) => sum + info.area, 0)).toBeGreaterThan(900);
+    expect(upperCaps.reduce((sum, info) => sum + info.area, 0)).toBeGreaterThan(500);
+    expect(middleCaps.reduce((sum, info) => sum + info.area, 0)).toBeGreaterThan(100);
+    expect(lowerCaps.reduce((sum, info) => sum + info.area, 0)).toBeGreaterThan(100);
+
+    // Recreate the production oriented frame only as a test negative control:
+    // no large high-roof membrane triangle may cross into the open terrace arm.
+    let bestLength = -1;
+    let ux = 1;
+    let uz = 0;
+    let cx = 0;
+    let cz = 0;
+    for (const point of clemonsBuilding.footprint) {
+      cx += point[0] / clemonsBuilding.footprint.length;
+      cz += point[1] / clemonsBuilding.footprint.length;
+    }
+    const ring = clemonsBuilding.footprint.map(([x, z]): Vec2 => [x - cx, z - cz]);
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      const ex = b[0] - a[0];
+      const ez = b[1] - a[1];
+      const length = Math.hypot(ex, ez);
+      if (length > bestLength) {
+        bestLength = length;
+        ux = ex / length;
+        uz = ez / length;
+      }
+    }
+    if (ux < 0) {
+      ux = -ux;
+      uz = -uz;
+    }
+    const vx = uz;
+    const vz = -ux;
+    for (const cap of highRoofCaps) {
+      const v = cap.x * vx + cap.z * vz;
+      expect(v).toBeLessThan(fit.entryV + 0.3);
+    }
   });
 });
