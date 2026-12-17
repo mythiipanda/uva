@@ -146,6 +146,12 @@ import {
   elsonFacadeTopProfiles,
   pushElsonMeasuredRoofscape,
 } from "./elsonroof-massing";
+import {
+  isNewcombMeasuredRoofBuilding,
+  newcombFacadeTopProfiles,
+  newcombMeasuredTerminationYAtPoint,
+  pushNewcombMeasuredRoofscape,
+} from "./newcombroof-massing";
 
 /**
  * Same-footprint duplicate shells confirmed by the measured Engineering Way
@@ -316,6 +322,32 @@ function appendSinkTrianglesBelowDellTermination(
     const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
     const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
     const maximumY = dellMeasuredTerminationYAtPoint(buildingId, ring as readonly [number, number][], [x, z], parentPadBaseY, terrain) + 0.08;
+    if (
+      (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
+      || (source.positions[offset + 7] ?? Infinity) > maximumY + 1e-6
+    ) continue;
+    target.positions.push(...source.positions.slice(offset, offset + 9));
+    target.normals.push(...source.normals.slice(offset, offset + 9));
+    target.colors.push(...source.colors.slice(offset, offset + 9));
+    target.triangleCount += 1;
+  }
+}
+
+/** Append complete additive facade/detail triangles only where every vertex is
+ * below the measured Newcomb wall/roof termination nearest in plan. This is
+ * whole-triangle ownership, not partial geometric clipping. */
+function appendSinkTrianglesBelowNewcombTermination(
+  target: GeometrySink,
+  source: GeometrySink,
+  ring: readonly (readonly number[])[],
+  profiles: readonly (readonly PiecewiseWallTopNode[])[],
+): void {
+  for (let triangle = 0; triangle < source.triangleCount; triangle += 1) {
+    const offset = triangle * 9;
+    const x = ((source.positions[offset] ?? 0) + (source.positions[offset + 3] ?? 0) + (source.positions[offset + 6] ?? 0)) / 3;
+    const z = ((source.positions[offset + 2] ?? 0) + (source.positions[offset + 5] ?? 0) + (source.positions[offset + 8] ?? 0)) / 3;
+    const maximumY = newcombMeasuredTerminationYAtPoint(ring as readonly [number, number][], profiles, [x, z]) + 0.08;
     if (
       (source.positions[offset + 1] ?? Infinity) > maximumY + 1e-6
       || (source.positions[offset + 4] ?? Infinity) > maximumY + 1e-6
@@ -555,6 +587,12 @@ export function pushBuilding(
   // measured dense nonplanar raised central cap. Plan XY, facade ownership,
   // openings, collision, and neighbor shells are unchanged.
   const elsonMeasuredRoof = isElsonMeasuredRoofBuilding(building.id);
+  // R5NEWCOMBROOF1: Newcomb's packed flat 10.2m shell is falsified by the
+  // measured multi-level pitched/flat terrace roofscape and explicit northern
+  // courtyard void. Source plan ownership, collision, openings, and neighbor
+  // shells are unchanged; wall emission uses the same 0.02m collinear discipline
+  // as the proven measured-roof lanes.
+  const newcombMeasuredRoof = isNewcombMeasuredRoofBuilding(building.id);
   const nestedBookstorePart = isBookstorePartUnionNestedPart(building.id);
   const bookstorePyramidalPart = isBookstorePyramidalUnionPart(building.id);
   // R3WILSONMASSING1: Wilson uses the same nested-part ownership discipline as
@@ -645,7 +683,8 @@ export function pushBuilding(
   // The contracted simple flat roofs and the Dell measured shells bind the
   // unchanged OSM shell vertices exactly, including sawteeth. Do not run the
   // ordinary half-metre simplification across their evidence-bearing perimeter.
-  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : simplifyRing(ring, epsilon);
+  const newcombSimplified = newcombMeasuredRoof ? simplifyRingWithSourceIndices(ring, 0.02) : undefined;
+  const simple: Vec2[] = nestedBookstorePart || nestedWilsonPart || nestedThorntonPart || mccormickMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof ? ring : physicsSimplified ? physicsSimplified.points : newcombSimplified ? newcombSimplified.points : simplifyRing(ring, epsilon);
   if (measuredGabledRoofOverride && simple.length !== 4) {
     throw new Error(`Measured gabled override ${building.id} requires the contracted four-edge simplified shell, got ${simple.length}`);
   }
@@ -761,7 +800,8 @@ export function pushBuilding(
   const physicsTopProfiles = physicsMeasuredRoof && physicsSimplified ? remapPiecewiseProfilesForSimplifiedRing(physicsFacadeTopProfiles(pad.base, terrain), ring, simple, physicsSimplified.sourceIndices) : undefined;
   const dellTopProfiles = dellMeasuredRoof ? dellFacadeTopProfiles(building.id, simple, pad.base, terrain) : undefined;
   const measuredFlatTopProfiles = measuredFlatRoofPlane ? measuredFlatRoofWallTopProfiles(building.id, simple, pad.base) : undefined;
-  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, elsonTerminationFilteredOpeningPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, measuredFlatTopProfiles ?? mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles ?? elsonTopProfiles, physicsMeasuredRoof || dellMeasuredRoof);
+  const newcombTopProfiles = newcombMeasuredRoof && newcombSimplified ? remapPiecewiseProfilesForSimplifiedRing(newcombFacadeTopProfiles(pad.base, terrain), ring, simple, newcombSimplified.sourceIndices) : undefined;
+  pushExtrudedWallsEncoded(solid, simple, wallBottom, h, facadeMeta, wallOutsetJitter, 1, elsonTerminationFilteredOpeningPlan, [], [], bookstoreUpperEdgeMask ?? thorntonNestedUpperEdgeMask, thorntonOuterWallTopProfile ?? thorntonNestedWallTopProfile, thorntonNestedWallBottomAtEdge, measuredFlatTopProfiles ?? mccormickTopProfiles ?? physicsTopProfiles ?? dellTopProfiles ?? elsonTopProfiles ?? newcombTopProfiles, physicsMeasuredRoof || dellMeasuredRoof || newcombMeasuredRoof);
   if (thorntonMeasuredRoofParent) {
     // Above the inherited lower envelope, measured closure belongs at the
     // unchanged boundary XY. These strips are the vertical roof-to-wall
@@ -841,8 +881,8 @@ export function pushBuilding(
     });
   }
   const standardPitchedRoof = emissionBuilding.roof === "hipped" || emissionBuilding.roof === "custom" || emissionBuilding.roof === "gabled";
-  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof;
-  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof) {
+  const pitched = standardPitchedRoof && !bookstorePyramidalPart && !nestedWilsonPart && !wilsonLowerEnvelope && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof && !newcombMeasuredRoof;
+  if (!pitched && !robertsonMassing && !graduateHotelMassing && !wilsdorfMassing && !draftsmanMassing && !battleMassing && !cornerPairMassing && !bookstorePyramidalPart && !nestedWilsonPart && !graduateCourtMassing && !thorntonMeasuredRoofParent && !nestedThorntonPart && !mccormickMeasuredRoof && !physicsMeasuredRoof && !dellMeasuredRoof && !elsonMeasuredRoof && !newcombMeasuredRoof) {
     if (measuredFlatRoofPlane) {
       pushMeasuredFlatRoofPlaneCap(solid, building.id, simple, holes, pad.base, ROOF_SLATE);
     } else {
@@ -900,9 +940,9 @@ export function pushBuilding(
       // is part of replacing the false hip; the evidence-supported flat deck
       // and measured upper shells remain. Lower wall courses/openings are
       // unaffected.
-      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof ? { skipRoofline: true } : {}),
+      ...(chemistryMassing || clarkMassing || robertsonMassing || graduateHotelMassing || wilsdorfMassing || staceyHallMassing || draftsmanMassing || battleMassing || cornerPairMassing || graduateCourtMassing || thorntonMeasuredRoofParent || mccormickMeasuredRoof || physicsMeasuredRoof || dellMeasuredRoof || measuredFlatRoofPlane || elsonMeasuredRoof || newcombMeasuredRoof ? { skipRoofline: true } : {}),
     };
-    if (wilsonLowerEnvelope || thorntonMeasuredRoofParent || dellMeasuredRoof) {
+    if (wilsonLowerEnvelope || thorntonMeasuredRoofParent || dellMeasuredRoof || newcombMeasuredRoof) {
       // Wilson's false continuous hip is replaced by the measured lower cap;
       // Thornton's false continuous hip is replaced by the measured LAZ plane
       // roofscape, and the Dell pair's false hips are replaced by measured
@@ -920,6 +960,9 @@ export function pushBuilding(
       } else if (dellMeasuredRoof) {
         appendSinkTrianglesBelowDellTermination(solid, lowerDetailSolid, building.id, simple, pad.base, terrain);
         appendSinkTrianglesBelowDellTermination(glazing, lowerDetailGlazing, building.id, simple, pad.base, terrain);
+      } else if (newcombMeasuredRoof && newcombTopProfiles) {
+        appendSinkTrianglesBelowNewcombTermination(solid, lowerDetailSolid, simple, newcombTopProfiles);
+        appendSinkTrianglesBelowNewcombTermination(glazing, lowerDetailGlazing, simple, newcombTopProfiles);
       } else {
         appendSinkTrianglesBelowY(solid, lowerDetailSolid, h + 0.08);
         appendSinkTrianglesBelowY(glazing, lowerDetailGlazing, h + 0.08);
@@ -987,6 +1030,9 @@ export function pushBuilding(
   }
   if (elsonMeasuredRoof) {
     pushElsonMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
+  }
+  if (newcombMeasuredRoof) {
+    pushNewcombMeasuredRoofscape(solid, pad.base, terrain, ROOF_SLATE, BRICK);
   }
 
   const rise = Math.min(halfW * 0.42, h * 0.45, 5.5);
